@@ -1,0 +1,42 @@
+"""Constants for the Uhome / AOBOET BMS monitor."""
+
+from __future__ import annotations
+
+from typing import Final
+
+DOMAIN: Final = "uhome_bms"
+MANUFACTURER: Final = "Uhome / AOBOET (unofficial)"
+
+CONF_PORT: Final = "port"
+CONF_SOURCE_IP: Final = "source_ip"
+CONF_CAPTURE_DIR: Final = "capture_dir"
+CONF_RETENTION_DAYS: Final = "retention_days"
+CONF_DEFAULT_CAPTURE_HOURS: Final = "default_capture_hours"
+
+DEFAULT_PORT: Final = 18899
+DEFAULT_RETENTION_DAYS: Final = 7
+DEFAULT_CAPTURE_HOURS: Final = 72
+MAX_CAPTURE_HOURS: Final = 336  # 14 days
+SHARE_CAPTURE_DIR: Final = "/share/uhome_bms/captures"
+CONFIG_CAPTURE_SUBDIR: Final = "uhome_bms_captures"
+
+# No frame for this long -> entities become unavailable.
+STALE_AFTER_SECONDS: Final = 300
+
+# Key self-check: fraction of matching serial characters considered OK.
+KEY_OK_RATIO: Final = 0.8
+
+SERVICE_START_CAPTURE: Final = "start_capture"
+SERVICE_STOP_CAPTURE: Final = "stop_capture"
+ATTR_DURATION_HOURS: Final = "duration_hours"
+ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"
+
+
+def signal_update(entry_id: str) -> str:
+    """Dispatcher signal fired when decoded data changes."""
+    return f"{DOMAIN}_{entry_id}_update"
+
+
+def signal_new_pack(entry_id: str) -> str:
+    """Dispatcher signal fired when a pack is seen for the first time."""
+    return f"{DOMAIN}_{entry_id}_new_pack"

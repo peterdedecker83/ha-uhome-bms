@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+# Never commit real captures (they contain pack serial numbers).
+captures/
+*.jsonl.gz
+*.log
+!tests/fixtures/*

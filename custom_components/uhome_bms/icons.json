@@ -1,0 +1,66 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "stream_connected": {
+        "default": "mdi:lan-connect"
+      }
+    },
+    "sensor": {
+      "cell_voltage": {
+        "default": "mdi:battery-high"
+      },
+      "cell_max": {
+        "default": "mdi:arrow-collapse-up"
+      },
+      "cell_min": {
+        "default": "mdi:arrow-collapse-down"
+      },
+      "cell_delta": {
+        "default": "mdi:scale-unbalanced"
+      },
+      "cell_max_index": {
+        "default": "mdi:numeric"
+      },
+      "system_cell_max": {
+        "default": "mdi:arrow-collapse-up"
+      },
+      "system_cell_min": {
+        "default": "mdi:arrow-collapse-down"
+      },
+      "system_cell_delta": {
+        "default": "mdi:scale-unbalanced"
+      },
+      "system_cell_max_location": {
+        "default": "mdi:map-marker-up"
+      },
+      "system_cell_min_location": {
+        "default": "mdi:map-marker-down"
+      },
+      "frames_received": {
+        "default": "mdi:counter"
+      },
+      "decoder_check": {
+        "default": "mdi:key-alert"
+      },
+      "temperature_experimental": {
+        "default": "mdi:thermometer-alert"
+      },
+      "status_raw": {
+        "default": "mdi:flag"
+      }
+    },
+    "switch": {
+      "raw_capture": {
+        "default": "mdi:record-rec"
+      }
+    }
+  },
+  "services": {
+    "start_capture": {
+      "service": "mdi:record-rec"
+    },
+    "stop_capture": {
+      "service": "mdi:stop"
+    }
+  }
+}

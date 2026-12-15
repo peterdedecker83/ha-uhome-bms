@@ -1,0 +1,191 @@
+# Uhome / AOBOET BMS monitor for Home Assistant (unofficial)
+
+Local, read-only monitoring of Uhome / AOBOET LFP home batteries in Home
+Assistant: state of charge and **every cell voltage of every pack**, decoded
+from the data stream that the battery's USR-WIFI232 WiFi module already sends.
+No cloud account needed, no changes to the battery and nothing is ever sent
+to the BMS.
+
+> [!CAUTION]
+> **Unofficial project. Read this before installing.**
+>
+> - This project is **not affiliated with, endorsed by or supported by** Uhome
+>   Smart Energy (Wuxi) Co., Ltd., AOBO Environmental New Energy (Wuxi) Co., Ltd.
+>   (AOBOET), any distributor or any installer. All product names are used only
+>   to describe compatibility; they are the property of their owners.
+> - The data format was **reverse engineered** from a single installation.
+>   Decoded values may be wrong. Do not base safety decisions on them.
+> - Changing the settings of the WiFi module, or using this integration, may
+>   **affect the support or warranty** you get from the manufacturer or your
+>   installer. Talk to them first if that matters to you.
+> - The software is provided **"as is", without any warranty** (see
+>   [LICENSE](LICENSE)). You use it entirely at your own risk.
+
+## What you get
+
+For the whole system (from the master pack's summary):
+
+- state of charge, highest and lowest cell voltage, cell spread
+- the location of the highest and lowest cell (`pack #2, cell 10`)
+- stream connectivity, last frame time, frame counter, decoder self-check
+- a **Raw capture** switch to log the raw stream to files for a few days
+
+For every pack (devices are created automatically when a pack is seen):
+
+- state of charge
+- 15 cell voltages (mV)
+- highest cell, lowest cell, cell spread, number of the highest cell
+- raw status flags (diagnostic, hex; meaning not decoded yet)
+- 3 temperatures (**experimental**, disabled by default; meaning not confirmed)
+
+A large cell spread in one pack while the others are balanced (for example
+150 mV against 5 mV) is a typical reason why a battery stops charging long
+before it is full: one cell reaches its over-voltage limit first.
+
+## How it works
+
+```
+BMS (RS232, 57600 8N1) ──> USR-WIFI232 module ──Socket A──> manufacturer cloud (unchanged)
+                                               └─Socket B──> Home Assistant :18899 (this integration)
+```
+
+The USR-WIFI232 module copies everything it receives from the BMS to both of
+its sockets. Socket A goes to the manufacturer cloud and is left untouched.
+Socket B is a TCP **client**; you point it at Home Assistant and this
+integration listens for it. The integration only reads. There is no code path
+that writes to the socket, so nothing can reach the BMS.
+
+## Requirements
+
+- A Uhome / AOBOET battery whose WiFi module is a **USR-WIFI232** (web
+  interface titled *Wifi-Uart Setting*, Network A pointing to
+  `iot.uhomeenergy.com`). Newer models with an ESP-based module are not
+  supported (yet).
+- Home Assistant 2026.2 or newer. On 2026.11 and newer it installs through the
+  built-in **Marketplace**.
+- Network access **from the WiFi module to Home Assistant** on the chosen TCP
+  port (default 18899). If the battery is on a separate VLAN, add a firewall
+  rule for that direction only.
+
+## Installation
+
+### Marketplace (Home Assistant 2026.11+)
+
+1. **Settings → Marketplace → Add from link**.
+2. Enter `peterdedecker83/ha-uhome-bms`, type *Integration*, select **Add**.
+3. Open the repository in the Marketplace and install it. A restart is only
+   needed for updates.
+
+### Manual
+
+Copy `custom_components/uhome_bms` into the `custom_components` folder of your
+configuration directory and restart Home Assistant.
+
+## Configuration
+
+### 1. Add the integration
+
+**Settings → Devices & services → Add integration → Uhome / AOBOET BMS monitor**
+
+| Field | Meaning |
+|---|---|
+| TCP port | Port to listen on. Default `18899` (the module's default Socket B port). |
+| IP address of the WiFi module | Optional but recommended: only accept connections from this IP. |
+| Disclaimer | Must be acknowledged. |
+
+Home Assistant OS runs the core container on the host network, so the port is
+opened directly on the Home Assistant IP. No port forwarding is needed.
+
+### 2. Point Socket B of the WiFi module to Home Assistant
+
+Open the module's web interface (`http://<module-ip>/`, page *Wifi-Uart
+Setting*) and **write down the current settings first**. Then change only
+Socket B:
+
+| Setting | Value |
+|---|---|
+| Open the SocketB function | `on` |
+| Protocol | `TCP` |
+| Port | `18899` (or the port you configured) |
+| Server Address | the IP address of Home Assistant |
+| TCPB Time out | `0` |
+
+Leave **Network A** (the cloud connection) and the UART settings unchanged.
+Applying the settings restarts the module, so the cloud connection drops for a
+few seconds.
+
+> [!NOTE]
+> The default Socket B target `10.10.100.100:18899` is probably what the
+> official app uses for its *local* mode (the phone joins the module's own WiFi
+> and receives the same stream). While Socket B points to Home Assistant, that
+> local app mode will most likely not work. Restore the original value to
+> undo.
+
+Within a few seconds **Stream connected** turns on and the pack devices appear.
+
+## Raw capture (debug logging)
+
+To help improve the decoder, the integration can log the raw byte stream,
+exactly as received, for a limited time.
+
+- **Switch:** *Raw capture* on the *Uhome BMS* device. It runs for the default
+  duration from the options (72 h) and then stops by itself, also across
+  restarts.
+- **Actions:** `uhome_bms.start_capture` (optional `duration_hours`, max 336)
+  and `uhome_bms.stop_capture`.
+- **Files:** one gzip file per day, `capture-YYYY-MM-DD.jsonl.gz`, in
+  `/share/uhome_bms/captures` on Home Assistant OS (kept out of the regular
+  configuration backups), otherwise `uhome_bms_captures` in the configuration
+  folder. The folder can be changed in the options. Files older than the
+  retention period (default 7 days) are deleted automatically.
+- **Format:** one JSON object per line: `{"t": "<UTC time>", "peer": "<ip>", "hex": "<raw bytes>"}`.
+- **Size:** a few MB per day compressed, depending on the number of packs.
+
+Decode captures offline, without Home Assistant:
+
+```bash
+python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --summary-only
+python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every frame
+```
+
+> [!IMPORTANT]
+> Captures contain your **pack serial numbers**. Before sharing one in an
+> issue, run `python3 tools/anonymize_capture.py capture-*.jsonl.gz -o shared.bin`
+> and share the `.bin` file.
+
+## Known limitations
+
+- The obfuscation key was derived from one installation. The
+  *Decoder self-check* sensor should be close to 100 %. If it is low, the
+  values are probably wrong for your battery; please open an issue with an
+  anonymized capture.
+- Cell 1 and the temperatures are less certain than the other values.
+- Pack current, pack voltage, alarms and SoH are not decoded yet.
+- The frame checksum is not verified (algorithm unknown).
+- Only one WiFi module per listener. Use a second port for a second battery
+  system.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| *Stream connected* stays off | Firewall from the module's VLAN to Home Assistant, Socket B server address and port, module IP filter in the integration. |
+| Connection is rejected (warning in the log) | The source IP filter does not match the module's IP. |
+| Values look wrong | *Decoder self-check* sensor, then open an issue with an anonymized capture. |
+| Setup fails: cannot listen on port | Another integration or add-on already uses the port; pick another port on both sides. |
+
+## Development
+
+```bash
+pip install ruff -r requirements_test.txt
+ruff check custom_components tools tests
+pytest -q
+```
+
+`custom_components/uhome_bms/protocol.py` has no Home Assistant imports and
+can be used on its own. See [CLAUDE.md](CLAUDE.md) for the protocol notes and
+open questions.
+
+## License
+
+[MIT](LICENSE). No warranty of any kind.
