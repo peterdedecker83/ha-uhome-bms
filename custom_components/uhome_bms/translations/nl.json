@@ -1,0 +1,139 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Uhome / AOBOET BMS monitor (unofficial)",
+        "description": "Luistert naar de BMS-datastroom die de USR-WIFI232-module naar zijn Socket B stuurt. Zet Socket B van de module op TCP-client, serveradres = het IP van Home Assistant, poort = de poort hieronder. Deze integratie is NIET verbonden aan Uhome/AOBOET, leest enkel mee, komt zonder enige garantie en kan gevolgen hebben voor de ondersteuning door fabrikant of installateur.",
+        "data": {
+          "port": "TCP-poort om op te luisteren",
+          "source_ip": "IP-adres van de wifimodule (optioneel, enkel deze afzender toelaten)",
+          "acknowledge_risk": "Ik begrijp dat dit onofficiële, via reverse engineering gemaakte software is zonder enige garantie"
+        },
+        "data_description": {
+          "source_ip": "Leeg laten om elke afzender toe te laten. Aanbevolen: het vaste IP van de module."
+        }
+      }
+    },
+    "error": {
+      "must_acknowledge": "Bevestig de disclaimer om verder te gaan.",
+      "invalid_ip": "Geen geldig IP-adres."
+    },
+    "abort": {
+      "already_configured": "Er is al een listener op deze poort ingesteld."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Instellingen ruwe capture",
+        "data": {
+          "capture_dir": "Map voor captures",
+          "retention_days": "Capturebestanden bewaren (dagen)",
+          "default_capture_hours": "Standaardduur van de schakelaar (uren)"
+        },
+        "data_description": {
+          "capture_dir": "Leeg = /share/uhome_bms/captures op Home Assistant OS, anders uhome_bms_captures in de configmap."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "stream_connected": {
+        "name": "Datastroom verbonden"
+      }
+    },
+    "sensor": {
+      "soc": {
+        "name": "Laadtoestand"
+      },
+      "cell_max": {
+        "name": "Hoogste cel"
+      },
+      "cell_min": {
+        "name": "Laagste cel"
+      },
+      "cell_delta": {
+        "name": "Celspreiding"
+      },
+      "cell_max_index": {
+        "name": "Nummer hoogste cel"
+      },
+      "cell_voltage": {
+        "name": "Cel {cell}"
+      },
+      "temperature_experimental": {
+        "name": "Temperatuur {sensor} (experimenteel)"
+      },
+      "system_soc": {
+        "name": "Laadtoestand"
+      },
+      "system_cell_max": {
+        "name": "Hoogste cel"
+      },
+      "system_cell_min": {
+        "name": "Laagste cel"
+      },
+      "system_cell_delta": {
+        "name": "Celspreiding"
+      },
+      "system_cell_max_location": {
+        "name": "Locatie hoogste cel"
+      },
+      "system_cell_min_location": {
+        "name": "Locatie laagste cel"
+      },
+      "last_frame": {
+        "name": "Laatste frame"
+      },
+      "frames_received": {
+        "name": "Ontvangen frames"
+      },
+      "decoder_check": {
+        "name": "Zelftest decoder"
+      },
+      "status_raw": {
+        "name": "Statusvlaggen (ruw)"
+      }
+    },
+    "switch": {
+      "raw_capture": {
+        "name": "Ruwe capture"
+      }
+    }
+  },
+  "exceptions": {
+    "no_loaded_entry": {
+      "message": "Geen geladen Uhome BMS-monitor gevonden."
+    },
+    "port_in_use": {
+      "message": "Kan niet luisteren op TCP-poort {port}: {error}"
+    }
+  },
+  "services": {
+    "start_capture": {
+      "name": "Ruwe capture starten",
+      "description": "Logt de ruwe BMS-bytestroom tijdelijk naar dagelijkse gzip-bestanden.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Listener",
+          "description": "Enkel deze listener (standaard: alle)."
+        },
+        "duration_hours": {
+          "name": "Duur",
+          "description": "Aantal uren (standaard: optiewaarde, max 336)."
+        }
+      }
+    },
+    "stop_capture": {
+      "name": "Ruwe capture stoppen",
+      "description": "Stopt een lopende ruwe capture.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Listener",
+          "description": "Enkel deze listener (standaard: alle)."
+        }
+      }
+    }
+  }
+}

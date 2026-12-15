@@ -1,0 +1,164 @@
+"""Home Assistant level tests (need pytest-homeassistant-custom-component)."""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+from pathlib import Path
+import socket
+from unittest.mock import patch
+
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.uhome_bms.const import (
+    CONF_CAPTURE_DIR,
+    CONF_PORT,
+    CONF_SOURCE_IP,
+    DOMAIN,
+)
+
+FIXTURE = Path(__file__).parent / "fixtures" / "capture_anonymized.bin"
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+async def test_config_flow_requires_ack(hass: HomeAssistant) -> None:
+    with patch("custom_components.uhome_bms.async_setup_entry", return_value=True):
+        await _run_config_flow(hass)
+
+
+async def _run_config_flow(hass: HomeAssistant) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PORT: 18899, "acknowledge_risk": False}
+    )
+    assert result["errors"] == {"acknowledge_risk": "must_acknowledge"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_PORT: 18899, CONF_SOURCE_IP: "nope", "acknowledge_risk": True},
+    )
+    assert result["errors"] == {CONF_SOURCE_IP: "invalid_ip"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_PORT: 18899, CONF_SOURCE_IP: "192.168.30.110", "acknowledge_risk": True},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_PORT: 18899, CONF_SOURCE_IP: "192.168.30.110"}
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_stream_to_entities_and_capture(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_PORT: port, CONF_SOURCE_IP: None},
+        options={CONF_CAPTURE_DIR: str(tmp_path)},
+        unique_id=f"port_{port}",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        DOMAIN, "start_capture", {"duration_hours": 1}, blocking=True
+    )
+    capture_switch = next(
+        e.entity_id
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if e.unique_id.endswith("_raw_capture")
+    )
+    assert hass.states.get(capture_switch).state == "on"
+
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes())
+    await writer.drain()
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        await hass.async_block_till_done()
+        if len(entry.runtime_data.packs) == 4 and entry.runtime_data.stats.frames >= 238:
+            break
+
+    registry = er.async_get(hass)
+    entities = {
+        e.unique_id: e.entity_id
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    hub = entry.runtime_data
+    serial_01 = hub.packs[0x01].serial
+    spread = hass.states.get(entities[f"{entry.entry_id}_{serial_01}_cell_delta"])
+    assert int(float(spread.state)) > 100
+    cell10 = hass.states.get(entities[f"{entry.entry_id}_{serial_01}_cell_10"])
+    assert 3400 < float(cell10.state) < 3500
+    soc = hass.states.get(entities[f"{entry.entry_id}_system_soc"])
+    assert soc.state == "56"
+    location = hass.states.get(entities[f"{entry.entry_id}_system_cell_max_location"])
+    assert location.state == "pack #2, cell 10"
+    connected = hass.states.get(entities[f"{entry.entry_id}_stream_connected"])
+    assert connected.state == "on"
+
+    writer.close()
+    await writer.wait_closed()
+    await hass.services.async_call(DOMAIN, "stop_capture", {}, blocking=True)
+    assert hass.states.get(capture_switch).state == "off"
+
+    files = list(tmp_path.glob("capture-*.jsonl.gz"))
+    assert len(files) == 1
+    with gzip.open(files[0], "rt") as fh:
+        raw = b"".join(bytes.fromhex(json.loads(line)["hex"]) for line in fh)
+    assert raw == FIXTURE.read_bytes()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_source_ip_filter(hass: HomeAssistant) -> None:
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_PORT: port, CONF_SOURCE_IP: "10.99.99.99"},
+        unique_id=f"port_{port}",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes())
+    await writer.drain()
+    await asyncio.sleep(0.2)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.stats.rejected_connections == 1
+    assert entry.runtime_data.packs == {}
+    writer.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_unload_with_open_connection(hass: HomeAssistant) -> None:
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PORT: port, CONF_SOURCE_IP: None}, unique_id=f"port_{port}"
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes()[:500])
+    await writer.drain()
+    await asyncio.sleep(0.1)
+    assert entry.runtime_data.connected
+    async with asyncio.timeout(5):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    writer.close()

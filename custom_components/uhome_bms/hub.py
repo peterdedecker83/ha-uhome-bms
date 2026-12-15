@@ -1,0 +1,277 @@
+"""TCP listener + decoded state for one config entry.
+
+The USR-WIFI232 module's Socket B works as a TCP *client*: the module
+connects to us. We only ever read from the socket. There is deliberately
+no code path that writes to it, so nothing can reach the BMS.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import logging
+from pathlib import Path
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import protocol
+from .capture import RawCaptureWriter
+from .const import (
+    CONF_CAPTURE_DIR,
+    CONF_DEFAULT_CAPTURE_HOURS,
+    CONF_PORT,
+    CONF_RETENTION_DAYS,
+    CONF_SOURCE_IP,
+    CONFIG_CAPTURE_SUBDIR,
+    DEFAULT_CAPTURE_HOURS,
+    DEFAULT_RETENTION_DAYS,
+    DOMAIN,
+    KEY_OK_RATIO,
+    MAX_CAPTURE_HOURS,
+    SHARE_CAPTURE_DIR,
+    STALE_AFTER_SECONDS,
+    signal_new_pack,
+    signal_update,
+)
+
+_LOGGER = logging.getLogger(__name__)
+STORAGE_VERSION = 1
+
+
+@dataclass
+class HubStats:
+    """Counters exposed as diagnostic entities."""
+
+    connections: int = 0
+    rejected_connections: int = 0
+    bytes_received: int = 0
+    frames: int = 0
+    last_frame: datetime | None = None
+    key_ratio: float | None = None
+    key_warned: bool = False
+    frame_types: dict[str, int] = field(default_factory=dict)
+
+
+class UhomeBmsHub:
+    """Owns the TCP server, the decoder state and the raw capture."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str, data: dict, options: dict) -> None:
+        """Initialize the hub."""
+        self.hass = hass
+        self.entry_id = entry_id
+        self.port: int = data[CONF_PORT]
+        self.source_ip: str | None = data.get(CONF_SOURCE_IP) or None
+        self.options = options
+        self.packs: dict[int, protocol.PackState] = {}
+        self.stats = HubStats()
+        self.active_peers: set[str] = set()
+        self._server: asyncio.Server | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
+        self.capture_until: datetime | None = None
+        self._capture: RawCaptureWriter | None = None
+        self.capture_dir: Path | None = None
+        self._capture_timer = None
+        self._stale_timer = None
+
+    # ------------------------------------------------------------------ setup
+    async def async_start(self) -> None:
+        """Start listening and resume a capture that survived a restart."""
+        self.capture_dir = await self.hass.async_add_executor_job(
+            self._resolve_capture_dir
+        )
+        self._server = await asyncio.start_server(
+            self._handle_client, host="0.0.0.0", port=self.port  # noqa: S104
+        )
+        _LOGGER.info("Listening for the BMS stream on TCP port %s (read-only)", self.port)
+        stored = await self._store.async_load() or {}
+        until = dt_util.parse_datetime(stored.get("capture_until") or "")
+        if until and until > dt_util.utcnow():
+            await self._async_start_capture_until(until, persist=False)
+
+    async def async_stop(self) -> None:
+        """Stop the server, close clients and stop the capture."""
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+        # Close client connections first: since Python 3.12 wait_closed()
+        # waits until every connection handler has finished.
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+        if server is not None:
+            await server.wait_closed()
+        await self._async_stop_writer()
+        if self._stale_timer:
+            self._stale_timer()
+            self._stale_timer = None
+
+    # --------------------------------------------------------------- receive
+    async def _handle_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        peer = (writer.get_extra_info("peername") or ("?", 0))[0]
+        if self.source_ip and peer != self.source_ip:
+            self.stats.rejected_connections += 1
+            _LOGGER.warning("Rejected connection from %s (expected %s)", peer, self.source_ip)
+            writer.close()
+            return
+        task = asyncio.current_task()
+        if task is not None:
+            self._tasks.add(task)
+        self.stats.connections += 1
+        self.active_peers.add(peer)
+        _LOGGER.info("BMS stream connected from %s", peer)
+        parser = protocol.FrameParser()
+        self._notify()
+        try:
+            while True:
+                data = await reader.read(4096)
+                if not data:
+                    break
+                self.stats.bytes_received += len(data)
+                if self._capture is not None:
+                    self._capture.write(peer, data)
+                for frame in parser.feed(data):
+                    self._process_frame(frame)
+        except (ConnectionError, asyncio.IncompleteReadError) as err:
+            _LOGGER.debug("Connection from %s ended: %s", peer, err)
+        finally:
+            self.active_peers.discard(peer)
+            writer.close()
+            if task is not None:
+                self._tasks.discard(task)
+            _LOGGER.info("BMS stream from %s disconnected", peer)
+            self._notify()
+
+    @callback
+    def _process_frame(self, frame: protocol.Frame) -> None:
+        self.stats.frames += 1
+        self.stats.last_frame = dt_util.utcnow()
+        key = f"{frame.msg_class:02x}/{frame.msg_type:02x}"
+        self.stats.frame_types[key] = self.stats.frame_types.get(key, 0) + 1
+        if frame.msg_type == protocol.TYPE_SERIALS and frame.address != protocol.MASTER_ADDRESS:
+            ratio = protocol.serial_match_ratio(frame)
+            if ratio is not None:
+                self.stats.key_ratio = ratio
+                if ratio < KEY_OK_RATIO and not self.stats.key_warned:
+                    self.stats.key_warned = True
+                    _LOGGER.warning(
+                        "Decoder self-check failed (serial match %.0f%%): the "
+                        "obfuscation key of this installation probably differs. "
+                        "Values may be wrong; please open an issue with a raw capture",
+                        ratio * 100,
+                    )
+        known = self.packs.get(frame.address)
+        is_new = known is None or known.serial != frame.serial
+        pack = protocol.apply_frame(self.packs, frame)
+        if pack is None:
+            return
+        if is_new:
+            async_dispatcher_send(self.hass, signal_new_pack(self.entry_id), pack.address)
+        self._schedule_stale()
+        self._notify()
+
+    @callback
+    def _notify(self) -> None:
+        async_dispatcher_send(self.hass, signal_update(self.entry_id))
+
+    @callback
+    def _schedule_stale(self) -> None:
+        if self._stale_timer:
+            self._stale_timer()
+        self._stale_timer = async_call_later(
+            self.hass, STALE_AFTER_SECONDS, self._stale_fired
+        )
+
+    @callback
+    def _stale_fired(self, _now: datetime) -> None:
+        self._stale_timer = None
+        self._notify()
+
+    @property
+    def data_fresh(self) -> bool:
+        """True if a frame arrived recently."""
+        last = self.stats.last_frame
+        return last is not None and dt_util.utcnow() - last < timedelta(
+            seconds=STALE_AFTER_SECONDS
+        )
+
+    @property
+    def connected(self) -> bool:
+        """True while the module holds a connection."""
+        return bool(self.active_peers)
+
+    # ---------------------------------------------------------------- capture
+    def _resolve_capture_dir(self) -> Path:
+        """Configured directory, or /share if present, else the config dir.
+
+        Runs in the executor (filesystem access).
+        """
+        configured = self.options.get(CONF_CAPTURE_DIR)
+        if configured:
+            return Path(configured)
+        if Path("/share").is_dir():
+            return Path(SHARE_CAPTURE_DIR)
+        return Path(self.hass.config.path(CONFIG_CAPTURE_SUBDIR))
+
+    @property
+    def capture_active(self) -> bool:
+        """True while a raw capture is running."""
+        return self._capture is not None and self.capture_until is not None
+
+    @property
+    def default_capture_hours(self) -> float:
+        """Duration used by the switch."""
+        return float(self.options.get(CONF_DEFAULT_CAPTURE_HOURS, DEFAULT_CAPTURE_HOURS))
+
+    async def async_start_capture(self, hours: float | None = None) -> None:
+        """Start (or extend) a raw capture for the given number of hours."""
+        hours = min(float(hours or self.default_capture_hours), MAX_CAPTURE_HOURS)
+        until = dt_util.utcnow() + timedelta(hours=hours)
+        await self._async_start_capture_until(until, persist=True)
+
+    async def _async_start_capture_until(self, until: datetime, persist: bool) -> None:
+        if self._capture is None:
+            retention = int(self.options.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS))
+            assert self.capture_dir is not None
+            self._capture = RawCaptureWriter(self.capture_dir, retention)
+            self._capture.start()
+        self.capture_until = until
+        if self._capture_timer:
+            self._capture_timer()
+        delay = max((until - dt_util.utcnow()).total_seconds(), 1)
+        self._capture_timer = async_call_later(self.hass, delay, self._capture_expired)
+        if persist:
+            await self._store.async_save({"capture_until": until.isoformat()})
+        _LOGGER.info("Raw capture to %s active until %s", self.capture_dir, until)
+        self._notify()
+
+    @callback
+    def _capture_expired(self, _now: datetime) -> None:
+        self._capture_timer = None
+        self.hass.async_create_task(self.async_stop_capture())
+
+    async def async_stop_capture(self) -> None:
+        """Stop the raw capture."""
+        if self._capture_timer:
+            self._capture_timer()
+            self._capture_timer = None
+        await self._async_stop_writer()
+        self.capture_until = None
+        await self._store.async_save({"capture_until": None})
+        _LOGGER.info("Raw capture stopped")
+        self._notify()
+
+    async def _async_stop_writer(self) -> None:
+        if self._capture is not None:
+            writer = self._capture
+            self._capture = None
+            writer.stop()
+            await self.hass.async_add_executor_job(writer.join)

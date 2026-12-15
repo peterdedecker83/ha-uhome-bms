@@ -1,0 +1,139 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Uhome / AOBOET BMS monitor (unofficial)",
+        "description": "Listens for the BMS data stream that the USR-WIFI232 module sends to its Socket B. Set Socket B of the module to TCP client, server address = the IP of Home Assistant, port = the port below. This integration is NOT affiliated with Uhome/AOBOET, is read-only, comes without any warranty and may affect manufacturer or installer support.",
+        "data": {
+          "port": "TCP port to listen on",
+          "source_ip": "IP address of the WiFi module (optional, only accept this sender)",
+          "acknowledge_risk": "I understand this is unofficial, reverse engineered software without any warranty"
+        },
+        "data_description": {
+          "source_ip": "Leave empty to accept any sender. Recommended: the fixed IP of the module."
+        }
+      }
+    },
+    "error": {
+      "must_acknowledge": "Please acknowledge the disclaimer to continue.",
+      "invalid_ip": "Not a valid IP address."
+    },
+    "abort": {
+      "already_configured": "A listener on this port is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Raw capture settings",
+        "data": {
+          "capture_dir": "Capture directory",
+          "retention_days": "Keep capture files (days)",
+          "default_capture_hours": "Default capture duration for the switch (hours)"
+        },
+        "data_description": {
+          "capture_dir": "Empty = /share/uhome_bms/captures on Home Assistant OS, else uhome_bms_captures in the config folder."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "stream_connected": {
+        "name": "Stream connected"
+      }
+    },
+    "sensor": {
+      "soc": {
+        "name": "State of charge"
+      },
+      "cell_max": {
+        "name": "Highest cell"
+      },
+      "cell_min": {
+        "name": "Lowest cell"
+      },
+      "cell_delta": {
+        "name": "Cell spread"
+      },
+      "cell_max_index": {
+        "name": "Highest cell number"
+      },
+      "cell_voltage": {
+        "name": "Cell {cell}"
+      },
+      "temperature_experimental": {
+        "name": "Temperature {sensor} (experimental)"
+      },
+      "system_soc": {
+        "name": "State of charge"
+      },
+      "system_cell_max": {
+        "name": "Highest cell"
+      },
+      "system_cell_min": {
+        "name": "Lowest cell"
+      },
+      "system_cell_delta": {
+        "name": "Cell spread"
+      },
+      "system_cell_max_location": {
+        "name": "Highest cell location"
+      },
+      "system_cell_min_location": {
+        "name": "Lowest cell location"
+      },
+      "last_frame": {
+        "name": "Last frame"
+      },
+      "frames_received": {
+        "name": "Frames received"
+      },
+      "decoder_check": {
+        "name": "Decoder self-check"
+      },
+      "status_raw": {
+        "name": "Status flags (raw)"
+      }
+    },
+    "switch": {
+      "raw_capture": {
+        "name": "Raw capture"
+      }
+    }
+  },
+  "exceptions": {
+    "no_loaded_entry": {
+      "message": "No loaded Uhome BMS monitor entry found."
+    },
+    "port_in_use": {
+      "message": "Cannot listen on TCP port {port}: {error}"
+    }
+  },
+  "services": {
+    "start_capture": {
+      "name": "Start raw capture",
+      "description": "Logs the raw BMS byte stream to daily gzip files for a limited time.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Listener",
+          "description": "Only this listener (default: all)."
+        },
+        "duration_hours": {
+          "name": "Duration",
+          "description": "Hours to capture (default: option value, max 336)."
+        }
+      }
+    },
+    "stop_capture": {
+      "name": "Stop raw capture",
+      "description": "Stops a running raw capture.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Listener",
+          "description": "Only this listener (default: all)."
+        }
+      }
+    }
+  }
+}
