@@ -158,6 +158,20 @@
           "description": "Only this listener (default: all)."
         }
       }
+    },
+    "dashboard_card": {
+      "name": "Generate dashboard card",
+      "description": "Returns a ready-to-paste dashboard card (YAML) with the cells of every pack, using the entity IDs of this installation.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Listener",
+          "description": "Only this listener (default: the first one)."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Labels in the card (default: Home Assistant language)."
+        }
+      }
     }
   }
 }

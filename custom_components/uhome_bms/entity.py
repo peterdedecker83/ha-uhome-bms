@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
@@ -28,16 +29,35 @@ def pack_label(address: int) -> str:
     return f"{address:02X}"
 
 
+# HA 2026.9+ links a device to its hub by registry id (`via_device_id`); the
+# `via_device` identifier tuple is deprecated there (removed in 2027.8).
+_SUPPORTS_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
+
+
+def _system_device_id(hub: UhomeBmsHub) -> str | None:
+    registry = dr.async_get(hub.hass)
+    wanted = (DOMAIN, f"{hub.entry_id}_system")
+    for device in dr.async_entries_for_config_entry(registry, hub.entry_id):
+        if wanted in device.identifiers:
+            return device.id
+    return None
+
+
 def pack_device_info(hub: UhomeBmsHub, pack: protocol.PackState) -> DeviceInfo:
-    """Device for one battery pack."""
-    return DeviceInfo(
+    """Device for one battery pack, linked to the system device."""
+    info = DeviceInfo(
         identifiers={(DOMAIN, f"{hub.entry_id}_{pack.serial}")},
         name=f"Uhome BMS pack {pack_label(pack.address)}",
         manufacturer=MANUFACTURER,
         model="LFP battery pack",
         serial_number=pack.serial,
-        via_device=(DOMAIN, f"{hub.entry_id}_system"),
     )
+    if _SUPPORTS_VIA_DEVICE_ID:
+        if (system_id := _system_device_id(hub)) is not None:
+            info["via_device_id"] = system_id  # type: ignore[typeddict-unknown-key]
+    else:
+        info["via_device"] = (DOMAIN, f"{hub.entry_id}_system")
+    return info
 
 
 class UhomeBmsEntity(Entity):

@@ -33,6 +33,8 @@ KEY_OK_RATIO: Final = 0.95
 
 SERVICE_START_CAPTURE: Final = "start_capture"
 SERVICE_STOP_CAPTURE: Final = "stop_capture"
+SERVICE_DASHBOARD_CARD: Final = "dashboard_card"
+ATTR_LANGUAGE: Final = "language"
 ATTR_DURATION_HOURS: Final = "duration_hours"
 ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"
 

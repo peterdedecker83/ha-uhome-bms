@@ -15,6 +15,9 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
   through `tools/anonymize_capture.py`. `.gitignore` blocks `*.jsonl.gz`/`*.log`.
 - No manufacturer logos or wording that suggests affiliation. Keep the
   disclaimer in README, config flow and manifest name.
+- Pack devices link to the system device with `via_device_id` on HA that
+  supports it (2026.9+; `via_device` is deprecated, removed in 2027.8) and
+  fall back to `via_device` on older HA (`entity._SUPPORTS_VIA_DEVICE_ID`).
 - No blocking I/O in the event loop (file writes go through the capture
   thread or the executor).
 
@@ -29,7 +32,8 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
 | `config_flow.py` | Port, optional source IP, disclaimer checkbox; options = capture dir/retention/default hours |
 | `tools/decode_capture.py` | Offline decoder for `.jsonl.gz`, `.bin` and old `bms_listen.py` logs |
 | `tools/anonymize_capture.py` | Replace serials (header + 0x1032 payload), recompute CRC |
-| `examples/dashboard-card.yaml` | Built-in-cards dashboard card (cells per pack, min/max/spread) |
+| `dashboard.py` | `build_card()` for the `uhome_bms.dashboard_card` action (response-only): card built from the entity registry by unique_id, so entity IDs, pack count and cell count match the installation |
+| `examples/dashboard-card.yaml` | Example output of that action (4 packs) |
 | `tests/fixtures/capture_anonymized.bin` | 238 frames, 4 packs, ~95 s, anonymized, CRC recomputed |
 
 ## Protocol notes (reverse engineered, Dec 2026)

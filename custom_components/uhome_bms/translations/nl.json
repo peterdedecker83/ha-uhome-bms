@@ -158,6 +158,20 @@
           "description": "Enkel deze listener (standaard: alle)."
         }
       }
+    },
+    "dashboard_card": {
+      "name": "Dashboardkaart maken",
+      "description": "Geeft een kant-en-klare dashboardkaart (YAML) terug met de cellen van elke pack, met de entity-ID's van deze installatie.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Listener",
+          "description": "Enkel deze listener (standaard: de eerste)."
+        },
+        "language": {
+          "name": "Taal",
+          "description": "Labels op de kaart (standaard: taal van Home Assistant)."
+        }
+      }
     }
   }
 }

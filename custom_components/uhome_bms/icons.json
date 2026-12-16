@@ -70,6 +70,9 @@
     },
     "stop_capture": {
       "service": "mdi:stop"
+    },
+    "dashboard_card": {
+      "service": "mdi:view-dashboard"
     }
   }
 }

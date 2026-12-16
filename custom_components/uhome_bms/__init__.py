@@ -8,21 +8,31 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.core import (
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import yaml as yaml_util
 import voluptuous as vol
 
 from .const import (
     ATTR_CONFIG_ENTRY_ID,
     ATTR_DURATION_HOURS,
+    ATTR_LANGUAGE,
     DOMAIN,
     MAX_CAPTURE_HOURS,
+    SERVICE_DASHBOARD_CARD,
     SERVICE_START_CAPTURE,
     SERVICE_STOP_CAPTURE,
 )
+from .dashboard import build_card
 from .hub import UhomeBmsHub
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
@@ -40,6 +50,12 @@ START_CAPTURE_SCHEMA = vol.Schema(
     }
 )
 STOP_CAPTURE_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string})
+DASHBOARD_CARD_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Optional(ATTR_LANGUAGE): vol.In(["en", "nl"]),
+    }
+)
 
 
 def _hubs_for_call(hass: HomeAssistant, call: ServiceCall) -> list[UhomeBmsHub]:
@@ -73,6 +89,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_STOP_CAPTURE, _stop, schema=STOP_CAPTURE_SCHEMA
+    )
+
+    async def _card(call: ServiceCall) -> ServiceResponse:
+        hub = _hubs_for_call(hass, call)[0]
+        card = build_card(hass, hub, call.data.get(ATTR_LANGUAGE))
+        return {"yaml": yaml_util.dump(card), "card": card}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DASHBOARD_CARD,
+        _card,
+        schema=DASHBOARD_CARD_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
     )
     return True
 

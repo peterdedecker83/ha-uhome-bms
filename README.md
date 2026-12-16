@@ -56,15 +56,23 @@ before it is full: one cell reaches its over-voltage limit first.
 
 ## Dashboard card
 
-[`examples/dashboard-card.yaml`](examples/dashboard-card.yaml) is a ready-made
-card that uses only built-in cards: the lowest cell, highest cell and spread
-for the whole battery and for every pack, all cell voltages per pack, the
-current per pack and a 48-hour graph of the cell spread. It leaves out what
-your inverter and the energy dashboard already show (SoC, total power).
+The integration builds a card for **your** installation: with your entity
+IDs (also when Home Assistant put the area in them), your number of packs
+and cells, using only built-in cards. It shows the lowest cell, highest cell
+and spread for the whole battery and for every pack, all cell voltages per
+pack, the current per pack and a 48-hour graph of the cell spread. It leaves
+out what the inverter and the energy dashboard already show (SoC, total
+power).
 
-Add it via **Dashboard → Edit → Add card → Manual** and paste the file.
-The entity IDs assume English entity names; check one under
-**Settings → Entities** and search/replace if yours differ.
+1. **Developer tools → Actions**, choose **Uhome / AOBOET BMS monitor:
+   Generate dashboard card** (`uhome_bms.dashboard_card`), optionally pick
+   the language (`en` or `nl`), and select **Perform action**.
+2. Copy the text under `yaml:` from the response.
+3. **Dashboard → Edit → Add card → Manual**, paste it and save.
+
+Run the action again after adding or replacing a pack.
+[`examples/dashboard-card.yaml`](examples/dashboard-card.yaml) shows what the
+result looks like for four packs.
 
 ## How it works
 

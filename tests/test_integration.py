@@ -283,3 +283,48 @@ async def test_stale_devices_are_removed(hass: HomeAssistant) -> None:
     assert len(remaining) == 5  # system + 4 live packs
     writer.close()
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_dashboard_card_uses_real_entity_ids(hass: HomeAssistant) -> None:
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PORT: port, CONF_SOURCE_IP: None}, unique_id=f"port_{port}"
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes())
+    await writer.drain()
+    hub = entry.runtime_data
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        await hass.async_block_till_done()
+        if len(hub.packs) == 4 and all(p.cell_count for p in hub.packs.values()):
+            break
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    serial_01 = hub.packs[0x01].serial
+    old = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{serial_01}_cell_10")
+    registry.async_update_entity(old, new_entity_id="sensor.zolder_uhome_bms_pack_01_cell_10")
+    await hass.async_block_till_done()
+
+    result = await hass.services.async_call(
+        DOMAIN, "dashboard_card", {"language": "nl"}, blocking=True, return_response=True
+    )
+    card = result["card"]
+    assert card["type"] == "vertical-stack"
+    titles = [c.get("title") for c in card["cards"]]
+    assert titles[:5] == [
+        "Batterijcellen (alle packs)", "Pack A0", "Pack 01", "Pack 02", "Pack 03"
+    ]
+    pack01 = card["cards"][2]["entities"]
+    assert len(pack01) == 5 + 15
+    assert {"entity": "sensor.zolder_uhome_bms_pack_01_cell_10", "name": "10"} in pack01
+    for sub in card["cards"]:
+        for item in sub["entities"]:
+            assert hass.states.get(item["entity"]) is not None, item
+    assert "sensor.zolder_uhome_bms_pack_01_cell_10" in result["yaml"]
+    writer.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
