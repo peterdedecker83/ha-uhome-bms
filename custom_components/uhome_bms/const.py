@@ -23,8 +23,8 @@ CONFIG_CAPTURE_SUBDIR: Final = "uhome_bms_captures"
 # No frame for this long -> entities become unavailable.
 STALE_AFTER_SECONDS: Final = 300
 
-# Key self-check: fraction of matching serial characters considered OK.
-KEY_OK_RATIO: Final = 0.8
+# Decoder self-check: fraction of matching serial characters considered OK.
+KEY_OK_RATIO: Final = 0.95
 
 SERVICE_START_CAPTURE: Final = "start_capture"
 SERVICE_STOP_CAPTURE: Final = "stop_capture"
@@ -40,3 +40,8 @@ def signal_update(entry_id: str) -> str:
 def signal_new_pack(entry_id: str) -> str:
     """Dispatcher signal fired when a pack is seen for the first time."""
     return f"{DOMAIN}_{entry_id}_new_pack"
+
+
+def signal_new_cells(entry_id: str) -> str:
+    """Dispatcher signal fired when the cell count of a pack becomes known."""
+    return f"{DOMAIN}_{entry_id}_new_cells"

@@ -7,32 +7,31 @@ Wire format (as forwarded by the USR-WIFI232 module, RS232 57600 8N1)::
 
     0x5E | body (escaped) | 0x7E
 
-Escaping inside the body (PPP-like)::
+Escaping inside the body (verified with the CRC on every captured frame)::
 
-    5D 01 -> 5D    5D 02 -> 5E    7D 01 -> 7D    7D 02 -> 7E
+    5D 01 -> 5E    5D 02 -> 5D    7D 01 -> 7E    7D 02 -> 7D
 
 Unescaped body layout (offsets)::
 
-    0      class        0x10 = telemetry, 0x50 = other (not decoded yet)
-    1      type         0x00 summary, 0x01 status flags, 0x02/0x03 unknown,
-                        0x05 cell voltages, 0x21 temperatures (?),
-                        0x32 serial number list
+    0..1   command      big-endian, e.g. 0x1000 summary, 0x1005 cells
     2..20  serial       19 ASCII characters, pack serial number
-    21..22 02 01        constant
-    23..25 ff ff ff     constant
-    26     address      0xA0 = master pack, 0x01.. = slave packs
+    21..22 version      02 01 on the USR-WIFI232 variant
+    23..26 flags        last byte = pack address (0xA0 master, 0x01.. slaves)
     27..28 sequence     big-endian counter, +1 per frame
-    29..32 4 bytes      constant per installation (site/session id?)
+    29..32 seed         big-endian, seeds the payload keystream
     33..34 length       big-endian payload length
-    35..   payload      XOR-obfuscated with a fixed keystream (KEYSTREAM)
-    -2..-1 checksum     16-bit, algorithm unknown (not verified)
+    35..   payload      XOR with keystream(seed)
+    -2..-1 CRC-16/ARC   big-endian, over the unescaped body before the CRC
 
-See CLAUDE.md for the full analysis and open questions.
+The keystream generator and the CRC algorithm come from localnodes.net
+("Decoding the Uhome 5 kWh battery protocol for Home Assistant") and were
+verified against our own capture (all frames pass the CRC). See CLAUDE.md.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import struct
 
 FRAME_START = 0x5E
@@ -49,23 +48,20 @@ TYPE_SERIALS = 0x32
 MASTER_ADDRESS = 0xA0
 HEADER_LEN = 35
 SERIAL_LEN = 19
-NUM_CELLS = 15
+MAX_CELLS = 32
 
 # Plausibility window for an LFP cell voltage in mV. Values outside are
 # reported as None (decoder problem or sensor fault, never trust them).
 CELL_MV_MIN = 2000
 CELL_MV_MAX = 4000
 
-# XOR keystream, derived from the serial-number frames (type 0x32) of one
-# installation. Positions 0-1 were derived from a summary frame where the
-# highest cell was cell 1 (the serial frame gives e7 f8 there); position 10
-# was corrected empirically (cell 6 came out 768 mV too high in every pack
-# with the serial-derived value). Positions beyond 76 are unknown.
-KEYSTREAM = bytes.fromhex(
-    "e6fabbcbbc10ab6dca4950ac09844e0222c3a3056a3995a24a5d39877ebddc2c10b314"
-    "abb7925d691a557af7db8c477e6725d3c96c7f804fbcc1496c62400273783cbb7693e7"
-    "8305c09251a154"
-)
+_ESC_DECODE = {
+    (0x5D, 0x01): 0x5E,
+    (0x5D, 0x02): 0x5D,
+    (0x7D, 0x01): 0x7E,
+    (0x7D, 0x02): 0x7D,
+}
+_ESC_ENCODE = {value: bytes(key) for key, value in _ESC_DECODE.items()}
 
 
 def unescape(data: bytes) -> bytes:
@@ -74,77 +70,115 @@ def unescape(data: bytes) -> bytes:
     i = 0
     n = len(data)
     while i < n:
-        byte = data[i]
-        if byte in (0x5D, 0x7D) and i + 1 < n and data[i + 1] in (1, 2):
-            out.append(byte if data[i + 1] == 1 else byte + 1)
+        pair = (data[i], data[i + 1]) if i + 1 < n else None
+        if pair in _ESC_DECODE:
+            out.append(_ESC_DECODE[pair])
             i += 2
         else:
-            out.append(byte)
+            out.append(data[i])
             i += 1
     return bytes(out)
 
 
 def escape(data: bytes) -> bytes:
-    """Inverse of :func:`unescape` (used for test fixtures)."""
+    """Inverse of :func:`unescape`."""
     out = bytearray()
     for byte in data:
-        if byte in (0x5D, 0x7D):
-            out += bytes((byte, 1))
-        elif byte in (0x5E, 0x7E):
-            out += bytes((byte - 1, 2))
-        else:
-            out.append(byte)
+        out += _ESC_ENCODE.get(byte, bytes((byte,)))
     return bytes(out)
 
 
-def deobfuscate(payload: bytes) -> bytes:
-    """XOR the payload with the keystream (bytes beyond the key are kept)."""
-    key = KEYSTREAM
-    return bytes(
-        b ^ key[i] if i < len(key) else b for i, b in enumerate(payload)
-    )
+def crc16_arc(data: bytes) -> int:
+    """CRC-16/ARC (poly 0xA001 reflected, init 0)."""
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return crc
+
+
+@lru_cache(maxsize=16)
+def keystream(seed: int, length: int) -> bytes:
+    """Payload keystream for a seed (same operation encodes and decodes)."""
+    state = seed or 1
+    out = bytearray()
+    for _ in range(length):
+        state %= 689854231
+        state = (state * 340100002 + 778321986) & 0xFFFFFFFF
+        out.append((state >> 20) & 0xFF)
+    return bytes(out)
+
+
+def xor_payload(payload: bytes, seed: int) -> bytes:
+    """Deobfuscate (or obfuscate) a payload."""
+    return bytes(a ^ b for a, b in zip(payload, keystream(seed, len(payload)), strict=True))
 
 
 @dataclass(slots=True)
 class Frame:
-    """One unescaped frame."""
+    """One unescaped, CRC-checked frame."""
 
-    msg_class: int
-    msg_type: int
+    command: int
     serial: str
     address: int
     sequence: int
+    seed: int
     payload: bytes  # still obfuscated
-    checksum: bytes
+
+    @property
+    def msg_class(self) -> int:
+        """High byte of the command (0x10 telemetry, 0x50 link test)."""
+        return self.command >> 8
+
+    @property
+    def msg_type(self) -> int:
+        """Low byte of the command."""
+        return self.command & 0xFF
 
     @property
     def plain(self) -> bytes:
         """Deobfuscated payload."""
-        return deobfuscate(self.payload)
+        return xor_payload(self.payload, self.seed)
 
 
 def parse_body(body: bytes) -> Frame | None:
-    """Parse one unescaped frame body (without 0x5E/0x7E)."""
+    """Parse one unescaped frame body (without 0x5E/0x7E). None if invalid."""
     if len(body) < HEADER_LEN + 2:
         return None
     length = struct.unpack(">H", body[33:35])[0]
     if HEADER_LEN + length + 2 != len(body):
         return None
-    serial = body[2 : 2 + SERIAL_LEN].decode("ascii", errors="replace")
+    if crc16_arc(body[:-2]) != struct.unpack(">H", body[-2:])[0]:
+        return None
     return Frame(
-        msg_class=body[0],
-        msg_type=body[1],
-        serial=serial,
+        command=struct.unpack(">H", body[0:2])[0],
+        serial=body[2 : 2 + SERIAL_LEN].decode("ascii", errors="replace"),
         address=body[26],
         sequence=struct.unpack(">H", body[27:29])[0],
+        seed=struct.unpack(">I", body[29:33])[0],
         payload=body[HEADER_LEN : HEADER_LEN + length],
-        checksum=body[-2:],
     )
+
+
+def build_body(frame: Frame) -> bytes:
+    """Serialize a frame body including CRC (used for test fixtures)."""
+    header = bytearray(HEADER_LEN)
+    header[0:2] = struct.pack(">H", frame.command)
+    header[2:21] = frame.serial.encode("ascii")
+    header[21:23] = b"\x02\x01"
+    header[23:26] = b"\xff\xff\xff"
+    header[26] = frame.address
+    header[27:29] = struct.pack(">H", frame.sequence)
+    header[29:33] = struct.pack(">I", frame.seed)
+    header[33:35] = struct.pack(">H", len(frame.payload))
+    body = bytes(header) + frame.payload
+    return body + struct.pack(">H", crc16_arc(body))
 
 
 @dataclass
 class FrameParser:
-    """Stateful splitter: feed raw TCP chunks, get complete frames back."""
+    """Stateful splitter: feed raw TCP chunks, get complete valid frames back."""
 
     max_buffer: int = 65536
     _buf: bytearray = field(default_factory=bytearray)
@@ -182,8 +216,10 @@ def _valid_mv(value: int) -> int | None:
 
 @dataclass(slots=True)
 class Summary:
-    """Type 0x00. On the master this is the system aggregate."""
+    """Command 0x1000. On the master this is the system aggregate."""
 
+    voltage: float  # V, 0.1 V resolution
+    current: float  # A, (raw - 32767) / 10, sign not yet confirmed
     soc: int
     max_cell_mv: int | None
     min_cell_mv: int | None
@@ -194,11 +230,14 @@ class Summary:
 
 
 def decode_summary(plain: bytes) -> Summary | None:
-    """Decode a summary payload (30 bytes)."""
+    """Decode a summary payload (30 bytes on our firmware)."""
     if len(plain) < 16:
         return None
+    raw_v, raw_i = struct.unpack(">HH", plain[0:4])
     vmax, vmin = struct.unpack(">HH", plain[7:11])
     return Summary(
+        voltage=raw_v / 10,
+        current=round((raw_i - 32767) / 10, 1),
         soc=plain[5],
         max_cell_mv=_valid_mv(vmax),
         min_cell_mv=_valid_mv(vmin),
@@ -210,37 +249,32 @@ def decode_summary(plain: bytes) -> Summary | None:
 
 
 def decode_cells(plain: bytes) -> list[int | None] | None:
-    """Decode the 15 cell voltages (mV) of a type 0x05 payload."""
-    if len(plain) < NUM_CELLS * 2:
+    """Decode N cell voltages (mV); N = payload length / 2 (15 or 16)."""
+    count = len(plain) // 2
+    if count == 0 or count > MAX_CELLS or len(plain) % 2:
         return None
-    return [
-        _valid_mv(struct.unpack(">H", plain[i : i + 2])[0])
-        for i in range(0, NUM_CELLS * 2, 2)
-    ]
+    return [_valid_mv(struct.unpack(">H", plain[i : i + 2])[0]) for i in range(0, count * 2, 2)]
 
 
 def decode_temperatures(plain: bytes) -> list[int] | None:
-    """EXPERIMENTAL: type 0x21, three bytes, assumed degC + 50 offset."""
-    if len(plain) < 3:
+    """EXPERIMENTAL: command 0x1021, assumed degC + 50 (offset unconfirmed)."""
+    if not plain:
         return None
-    return [b - 50 for b in plain[:3]]
+    return [b - 50 for b in plain]
 
 
 def serial_match_ratio(frame: Frame) -> float | None:
-    """Key self-check on a type 0x32 frame of a slave pack.
+    """Decoder self-check on a 0x1032 frame of a slave pack.
 
-    The plaintext of a slave serial frame is one byte followed by the pack
-    serial from the header. Positions 0 and 9 of the serial are known to
-    differ (see CLAUDE.md), so they are skipped. Returns the fraction of
-    matching characters; ~0.94-1.0 means the keystream fits.
+    The plaintext is a pack count byte followed by the pack serial from the
+    header, so a correct keystream gives 1.0.
     """
     if frame.msg_type != TYPE_SERIALS or len(frame.payload) != SERIAL_LEN + 1:
         return None
     plain = frame.plain[1:]
     expected = frame.serial.encode("ascii", errors="replace")
-    checked = [i for i in range(SERIAL_LEN) if i not in (0, 9)]
-    hits = sum(1 for i in checked if plain[i] == expected[i])
-    return hits / len(checked)
+    hits = sum(1 for a, b in zip(plain, expected, strict=True) if a == b)
+    return hits / SERIAL_LEN
 
 
 @dataclass
@@ -250,7 +284,7 @@ class PackState:
     address: int
     serial: str
     soc: int | None = None
-    cells_mv: list[int | None] = field(default_factory=lambda: [None] * NUM_CELLS)
+    cells_mv: list[int | None] = field(default_factory=list)
     temperatures: list[int] | None = None
     summary: Summary | None = None
     status_raw: bytes | None = None
@@ -259,6 +293,11 @@ class PackState:
     def is_master(self) -> bool:
         """True for the master pack (system aggregate in its summary)."""
         return self.address == MASTER_ADDRESS
+
+    @property
+    def cell_count(self) -> int:
+        """Number of cells seen in the last cell frame (0 if none yet)."""
+        return len(self.cells_mv)
 
     def _valid_cells(self) -> list[int]:
         return [c for c in self.cells_mv if c is not None]
@@ -284,8 +323,7 @@ class PackState:
     @property
     def cell_max_index(self) -> int | None:
         """1-based index of the highest cell."""
-        cells = self.cells_mv
-        valid = [(v, i) for i, v in enumerate(cells, 1) if v is not None]
+        valid = [(v, i) for i, v in enumerate(self.cells_mv, 1) if v is not None]
         return max(valid)[1] if valid else None
 
 

@@ -61,19 +61,20 @@ def main() -> None:
                 pack = protocol.apply_frame(packs, frame)
                 tag = f"{stamp or '-'} pack {frame.address:02X}"
                 if args.frames:
-                    print(f"{tag} class={frame.msg_class:02x} type={frame.msg_type:02x} "
-                          f"seq={frame.sequence} plain={frame.plain.hex()}")
+                    print(f"{tag} cmd={frame.command:04x} seq={frame.sequence} "
+                          f"raw={frame.payload.hex()} plain={frame.plain.hex()}")
                     continue
                 if pack is None:
                     continue
                 if frame.msg_type == protocol.TYPE_SUMMARY and pack.summary:
                     s = pack.summary
-                    print(f"{tag} SoC {s.soc}% max {s.max_cell_mv} (pack#{s.max_cell_pack} "
+                    print(f"{tag} {s.voltage:.1f} V {s.current:+.1f} A SoC {s.soc}% "
+                          f"max {s.max_cell_mv} (pack#{s.max_cell_pack} "
                           f"cell {s.max_cell_index}) min {s.min_cell_mv} (pack#{s.min_cell_pack} "
                           f"cell {s.min_cell_index})")
                 elif frame.msg_type == protocol.TYPE_CELLS and not args.summary_only:
                     print(f"{tag} cells {pack.cells_mv} spread {pack.cell_delta_mv} mV")
-    print(f"# bad frames: {parser.bad_frames}", file=sys.stderr)
+    print(f"# frames failing length/CRC check: {parser.bad_frames}", file=sys.stderr)
 
 
 if __name__ == "__main__":

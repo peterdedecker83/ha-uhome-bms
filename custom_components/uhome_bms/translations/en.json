@@ -94,6 +94,15 @@
       },
       "status_raw": {
         "name": "Status flags (raw)"
+      },
+      "pack_voltage": {
+        "name": "Voltage"
+      },
+      "pack_current": {
+        "name": "Current"
+      },
+      "invalid_frames": {
+        "name": "Invalid frames"
       }
     },
     "switch": {

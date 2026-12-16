@@ -94,6 +94,15 @@
       },
       "status_raw": {
         "name": "Statusvlaggen (ruw)"
+      },
+      "pack_voltage": {
+        "name": "Spanning"
+      },
+      "pack_current": {
+        "name": "Stroom"
+      },
+      "invalid_frames": {
+        "name": "Ongeldige frames"
       }
     },
     "switch": {

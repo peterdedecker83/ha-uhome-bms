@@ -34,7 +34,7 @@ def pack_device_info(hub: UhomeBmsHub, pack: protocol.PackState) -> DeviceInfo:
         identifiers={(DOMAIN, f"{hub.entry_id}_{pack.serial}")},
         name=f"Uhome BMS pack {pack_label(pack.address)}",
         manufacturer=MANUFACTURER,
-        model="LFP battery pack (15S)",
+        model="LFP battery pack",
         serial_number=pack.serial,
         via_device=(DOMAIN, f"{hub.entry_id}_system"),
     )

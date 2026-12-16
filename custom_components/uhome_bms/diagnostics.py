@@ -29,6 +29,7 @@ async def async_get_config_entry_diagnostics(
             "rejected_connections": stats.rejected_connections,
             "bytes_received": stats.bytes_received,
             "frames": stats.frames,
+            "invalid_frames": stats.invalid_frames,
             "last_frame": stats.last_frame.isoformat() if stats.last_frame else None,
             "decoder_check_ratio": stats.key_ratio,
             "frame_types": stats.frame_types,
@@ -42,6 +43,7 @@ async def async_get_config_entry_diagnostics(
             f"{address:02X}": {
                 "serial": _mask(pack.serial),
                 "soc": pack.soc,
+                "cell_count": pack.cell_count,
                 "cells_mv": pack.cells_mv,
                 "temperatures_experimental": pack.temperatures,
                 "summary": asdict(pack.summary) if pack.summary else None,
