@@ -229,3 +229,49 @@ async def test_single_odd_frame_creates_no_ghost_pack(hass: HomeAssistant) -> No
 
     writer.close()
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_stale_devices_are_removed(hass: HomeAssistant) -> None:
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PORT: port, CONF_SOURCE_IP: None}, unique_id=f"port_{port}"
+    )
+    entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+
+    def _make(serial: str) -> str:
+        device = devices.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"{entry.entry_id}_{serial}")},
+            name="Uhome BMS pack 03",
+        )
+        entities.async_get_or_create(
+            "sensor", DOMAIN, f"{entry.entry_id}_{serial}_soc",
+            config_entry=entry, device_id=device.id,
+        )
+        return device.id
+
+    malformed = _make('1415B12S\r"\r#\r!\r%184')
+    unlisted = _make("OLDPACK000000000001")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert devices.async_get(malformed) is None  # removed at startup
+    assert devices.async_get(unlisted) is not None  # kept until the master list
+
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes())
+    await writer.drain()
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        await hass.async_block_till_done()
+        if entry.runtime_data.known_serials:
+            break
+    await hass.async_block_till_done()
+    assert devices.async_get(unlisted) is None
+    assert entities.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_OLDPACK000000000001_soc") is None
+    remaining = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    assert len(remaining) == 5  # system + 4 live packs
+    writer.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)

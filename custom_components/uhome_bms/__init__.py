@@ -90,6 +90,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: UhomeBmsConfigEntry) -> 
         ) from err
     entry.runtime_data = hub
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_update))
+    # Ghost devices with a malformed serial (left by versions before 0.3.0).
+    # Devices with a valid but unlisted serial are removed once the master
+    # sends its serial list.
+    hub.async_remove_stale_devices()
 
     async def _flush_on_stop(_event: Event) -> None:
         # Config entries are not unloaded on shutdown: flush the capture.

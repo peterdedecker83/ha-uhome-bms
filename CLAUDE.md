@@ -84,7 +84,10 @@ Known BMS quirk: about once per night the BMS sends a **CRC-valid** frame whose
 serial field is overwritten (seen: `1415B12S 0d22 0d23 0d21 0d25 184`, i.e.
 cell-voltage-like u16 values in bytes 8–15). This created the ghost "pack 03"
 in 0.2.0. Since 0.3.0: serials must match `[0-9A-Z]{19}` and, once the master
-listed the serials (0x1032), only listed serials are accepted.
+listed the serials (0x1032), only listed serials are accepted. Since 0.3.1
+`hub.async_remove_stale_devices()` removes pack devices with a malformed
+serial at setup, and devices whose serial is not in the master list as soon
+as that list arrives (the 0x1032 list is authoritative).
 
 Master summary: max/min cell fields are the system aggregate, but **voltage
 and current are the master pack's own** (it carries ~25 % of the Sofar
