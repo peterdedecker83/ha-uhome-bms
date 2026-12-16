@@ -112,6 +112,12 @@
       },
       "product_version": {
         "name": "Product version"
+      },
+      "system_current": {
+        "name": "Current"
+      },
+      "system_power": {
+        "name": "Power"
       }
     },
     "switch": {

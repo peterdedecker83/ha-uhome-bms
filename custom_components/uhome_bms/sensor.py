@@ -175,6 +175,14 @@ def _location(hub: UhomeBmsHub, which: str) -> str | None:
     return f"pack #{summary.min_cell_pack}, cell {summary.min_cell_index}"
 
 
+def _system_sum(hub: UhomeBmsHub, attr: str) -> float | None:
+    """Sum of a summary value over all packs (None until every pack reported)."""
+    summaries = [pack.summary for pack in hub.packs.values()]
+    if not summaries or any(s is None for s in summaries):
+        return None
+    return round(sum(getattr(s, attr) for s in summaries), 1)
+
+
 def _system_delta(hub: UhomeBmsHub) -> int | None:
     summary = _master_summary(hub)
     if summary is None or summary.max_cell_mv is None or summary.min_cell_mv is None:
@@ -191,6 +199,24 @@ SYSTEM_SENSORS: tuple[SystemSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         value_fn=lambda hub: (s.soc if (s := _master_summary(hub)) else None),
+    ),
+    SystemSensorDescription(
+        key="system_current",
+        translation_key="system_current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda hub: _system_sum(hub, "current"),
+    ),
+    SystemSensorDescription(
+        key="system_power",
+        translation_key="system_power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda hub: _system_sum(hub, "power"),
     ),
     SystemSensorDescription(
         key="system_cell_max",

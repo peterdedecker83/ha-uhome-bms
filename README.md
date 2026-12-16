@@ -33,7 +33,8 @@ to the BMS.
 
 For the whole system (from the master pack's summary):
 
-- state of charge (0.1 % resolution), highest and lowest cell voltage, cell spread
+- state of charge (0.1 % resolution), total current and power (sum of all
+  packs, positive = charging), highest and lowest cell voltage, cell spread
 - the location of the highest and lowest cell (`pack #2, cell 10`)
 - BMS version and product version (as reported by the master, e.g. `AIO_5.8_...`)
 - stream connectivity, last frame time, frame counter, invalid-frame counter
@@ -42,9 +43,7 @@ For the whole system (from the master pack's summary):
 
 For every pack (devices are created automatically when a pack is seen):
 
-- state of charge, pack voltage, current and power (positive = charging; the
-  scale of the current is not verified yet, and on the master pack voltage,
-  current and power are probably the totals of the whole system)
+- state of charge, pack voltage, current and power (positive = charging)
 - every cell voltage (mV); the number of cells (15 or 16) is taken from the data
 - highest cell, lowest cell, cell spread, number of the highest cell
 - raw status flags (diagnostic, hex; meaning not decoded yet)
@@ -183,8 +182,10 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
   counted. The *Decoder self-check* sensor should read 100 %. If it is lower,
   the payload obfuscation of your firmware probably differs; please open an
   issue with an anonymized capture.
-- Pack voltage was checked against the inverter. The sign and scale of the
-  pack current, and the temperatures, are not confirmed yet.
+- Pack voltage and current were checked against the inverter (Sofar
+  ME3000SP): the summed pack current follows the inverter's battery current
+  (correlation 0.97) but reads about 15 % higher; the cause (BMS or
+  inverter measurement) is unknown. The temperatures are not confirmed yet.
 - Alarms, SoH, cycle count and daily energy totals are not decoded yet.
 - Only one WiFi module per listener. Use a second port for a second battery
   system.

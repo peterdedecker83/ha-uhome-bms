@@ -111,6 +111,8 @@ async def test_stream_to_entities_and_capture(
     assert f"{entry.entry_id}_{serial_01}_cell_16" not in entities
     assert hub.stats.invalid_frames == 0
     assert hub.stats.key_ratio == 1.0
+    total = hass.states.get(entities[f"{entry.entry_id}_system_current"])
+    assert total.state not in ("unknown", "unavailable")
     soc = hass.states.get(entities[f"{entry.entry_id}_system_soc"])
     assert soc.state == "56.8"
     assert hass.states.get(entities[f"{entry.entry_id}_{serial_01}_soc"]).state == "56.0"
