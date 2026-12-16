@@ -1,5 +1,13 @@
 # Uhome / AOBOET BMS monitor for Home Assistant (unofficial)
 
+[![GitHub release](https://img.shields.io/github/v/release/peterdedecker83/ha-uhome-bms)](https://github.com/peterdedecker83/ha-uhome-bms/releases)
+[![Validate](https://github.com/peterdedecker83/ha-uhome-bms/actions/workflows/validate.yml/badge.svg)](https://github.com/peterdedecker83/ha-uhome-bms/actions/workflows/validate.yml)
+[![Tests](https://github.com/peterdedecker83/ha-uhome-bms/actions/workflows/tests.yml/badge.svg)](https://github.com/peterdedecker83/ha-uhome-bms/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/github/license/peterdedecker83/ha-uhome-bms)](LICENSE)
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=peterdedecker83&repository=ha-uhome-bms&category=integration)
+[![Open your Home Assistant instance and start setting up the Uhome / AOBOET BMS monitor.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=uhome_bms)
+
 Local, read-only monitoring of Uhome / AOBOET LFP home batteries in Home
 Assistant: state of charge and **every cell voltage of every pack**, decoded
 from the data stream that the battery's USR-WIFI232 WiFi module already sends.
@@ -71,6 +79,15 @@ that writes to the socket, so nothing can reach the BMS.
 
 ### Marketplace (Home Assistant 2026.11+)
 
+Quickest way: use the buttons below. The first opens this repository in the
+Marketplace of your own Home Assistant (old HACS links redirect to the
+Marketplace); after installing, the second starts the setup.
+
+[![Open this repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=peterdedecker83&repository=ha-uhome-bms&category=integration)
+[![Start setting up the Uhome / AOBOET BMS monitor in your Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=uhome_bms)
+
+Or by hand:
+
 1. **Settings → Marketplace → Add from link**.
 2. Enter `peterdedecker83/ha-uhome-bms`, type *Integration*, select **Add**.
 3. Open the repository in the Marketplace and install it. A restart is only
@@ -85,7 +102,8 @@ configuration directory and restart Home Assistant.
 
 ### 1. Add the integration
 
-**Settings → Devices & services → Add integration → Uhome / AOBOET BMS monitor**
+**Settings → Devices & services → Add integration → Uhome / AOBOET BMS monitor**,
+or use the *Add integration* button at the top of this page.
 
 | Field | Meaning |
 |---|---|
