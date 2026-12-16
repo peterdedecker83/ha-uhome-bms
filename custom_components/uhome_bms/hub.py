@@ -15,6 +15,7 @@ from pathlib import Path
 import time
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
@@ -187,8 +188,13 @@ class UhomeBmsHub:
                     )
         if frame.msg_type == protocol.TYPE_SERIALS and frame.address == protocol.MASTER_ADDRESS:
             listed = protocol.decode_serials(frame.plain)
-            if listed and all(protocol.valid_serial(x) for x in listed):
+            if (
+                listed
+                and all(protocol.valid_serial(x) for x in listed)
+                and set(listed) != self.known_serials
+            ):
                 self.known_serials = set(listed)
+                self.async_remove_stale_devices()
         if not self._accept_pack(frame):
             return
         known = self.packs.get(frame.address)
@@ -243,6 +249,39 @@ class UhomeBmsHub:
         self._candidates[key] = (count, first)
         self.stats.ignored_frames += 1
         return False
+
+    @callback
+    def async_remove_stale_devices(self) -> int:
+        """Remove pack devices of this entry that are not real packs.
+
+        A pack device is stale when its serial is malformed (ghost from an
+        older version) or, once the master listed the serials, not in that
+        list. The system device is never touched. Returns the number removed.
+        """
+        registry = dr.async_get(self.hass)
+        prefix = f"{self.entry_id}_"
+        removed = 0
+        for device in dr.async_entries_for_config_entry(registry, self.entry_id):
+            serials = [
+                ident[len(prefix):]
+                for domain, ident in device.identifiers
+                if domain == DOMAIN and ident.startswith(prefix) and ident != f"{prefix}system"
+            ]
+            if not serials:
+                continue
+            serial = serials[0]
+            stale = not protocol.valid_serial(serial) or (
+                bool(self.known_serials) and serial not in self.known_serials
+            )
+            if stale:
+                registry.async_update_device(device.id, remove_config_entry_id=self.entry_id)
+                removed += 1
+                _LOGGER.info(
+                    "Removed stale pack device %s (serial %s)",
+                    device.name,
+                    protocol.mask_serial(serial),
+                )
+        return removed
 
     @callback
     def _ignore(self, frame: protocol.Frame, reason: str) -> None:

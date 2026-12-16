@@ -197,7 +197,7 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
 | *Stream connected* stays off | Firewall from the module's VLAN to Home Assistant, Socket B server address and port, module IP filter in the integration. |
 | Connection is rejected (warning in the log) | The source IP filter does not match the module's IP. |
 | Values look wrong | *Decoder self-check* sensor, then open an issue with an anonymized capture. |
-| A pack device appears twice, one copy with only 11 entities | A ghost pack: the BMS occasionally sends a frame whose serial field is overwritten with other data (seen on 16-12-2026). Fixed in 0.3.0: such frames are dropped and only serials listed by the master are accepted. Open the stale device and choose **Delete**; packs that are still sending data cannot be deleted. |
+| A pack device appears twice, one copy with only 11 entities | A ghost pack: the BMS occasionally sends a frame whose serial field is overwritten with other data (seen on 16-12-2026). Fixed in 0.3.0: such frames are dropped and only serials listed by the master are accepted. Since 0.3.1 leftover ghost devices are removed automatically once the master sends its pack list (within about a minute after start). Otherwise open the stale device and choose **Delete**. |
 | An older capture file gives "invalid block type" with `zcat` | Files written before 0.3.0 could contain an unfinished block after a restart. `tools/decode_capture.py` reads them anyway. Since 0.3.0 files are written in complete blocks every minute. |
 | Setup fails: cannot listen on port | Another integration or add-on already uses the port; pick another port on both sides. |
 
