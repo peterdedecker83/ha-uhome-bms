@@ -103,6 +103,21 @@
       },
       "invalid_frames": {
         "name": "Ongeldige frames"
+      },
+      "pack_power": {
+        "name": "Vermogen"
+      },
+      "bms_version": {
+        "name": "BMS-versie"
+      },
+      "product_version": {
+        "name": "Productversie"
+      },
+      "system_current": {
+        "name": "Stroom"
+      },
+      "system_power": {
+        "name": "Vermogen"
       }
     },
     "switch": {

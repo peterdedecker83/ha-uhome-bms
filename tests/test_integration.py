@@ -12,10 +12,11 @@ from unittest.mock import patch
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.uhome_bms import async_remove_config_entry_device, protocol
 from custom_components.uhome_bms.const import (
     CONF_CAPTURE_DIR,
     CONF_PORT,
@@ -110,8 +111,11 @@ async def test_stream_to_entities_and_capture(
     assert f"{entry.entry_id}_{serial_01}_cell_16" not in entities
     assert hub.stats.invalid_frames == 0
     assert hub.stats.key_ratio == 1.0
+    total = hass.states.get(entities[f"{entry.entry_id}_system_current"])
+    assert total.state not in ("unknown", "unavailable")
     soc = hass.states.get(entities[f"{entry.entry_id}_system_soc"])
-    assert soc.state == "56"
+    assert soc.state == "56.8"
+    assert hass.states.get(entities[f"{entry.entry_id}_{serial_01}_soc"]).state == "56.0"
     location = hass.states.get(entities[f"{entry.entry_id}_system_cell_max_location"])
     assert location.state == "pack #2, cell 10"
     connected = hass.states.get(entities[f"{entry.entry_id}_stream_connected"])
@@ -168,3 +172,60 @@ async def test_unload_with_open_connection(hass: HomeAssistant) -> None:
     async with asyncio.timeout(5):
         assert await hass.config_entries.async_unload(entry.entry_id)
     writer.close()
+
+
+def _ghost_frame(serial: str = "GHOSTPACK0000000XYZ", address: int = 0x03) -> bytes:
+    frame = protocol.Frame(
+        command=0x1000,
+        serial=serial,
+        address=address,
+        sequence=1,
+        seed=0x291E5717,
+        payload=protocol.xor_payload(bytes.fromhex("01f6" "7fff" "0038" "00" "0d16" "0d10" "01010101" "00" * 14), 0x291E5717),
+    )
+    body = protocol.build_body(frame)
+    return b"\x5e" + protocol.escape(body) + b"\x7e"
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_single_odd_frame_creates_no_ghost_pack(hass: HomeAssistant) -> None:
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PORT: port, CONF_SOURCE_IP: None}, unique_id=f"port_{port}"
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    data = FIXTURE.read_bytes()
+    half = data.index(b"\x7e", len(data) // 2) + 1
+    corrupted = '1415B12S\r"\r#\r!\r%184'
+    odd = _ghost_frame() * 5 + _ghost_frame(corrupted) * 3
+    writer.write(data[:half] + odd + data[half:])
+    await writer.drain()
+    hub = entry.runtime_data
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        await hass.async_block_till_done()
+        if hub.stats.frames >= 238 + 8:
+            break
+    assert len(hub.packs) == 4
+    assert all(not p.serial.startswith("GHOST") for p in hub.packs.values())
+    assert hub.stats.ignored_frames >= 1
+    assert hub.known_serials  # master list seen before the odd frames
+    assert hub.stats.unexpected_serials["GHOS***********0XYZ"] == 5
+    assert hub.stats.unexpected_serials["1415***********%184"] == 3
+
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert len(devices) == 5  # system + 4 packs
+    for device in devices:
+        assert not await async_remove_config_entry_device(hass, entry, device)
+
+    stale = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_OLDPACK000000000001")},
+        name="Uhome BMS pack 03",
+    )
+    assert await async_remove_config_entry_device(hass, entry, stale)
+
+    writer.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)

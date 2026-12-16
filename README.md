@@ -33,15 +33,17 @@ to the BMS.
 
 For the whole system (from the master pack's summary):
 
-- state of charge, highest and lowest cell voltage, cell spread
+- state of charge (0.1 % resolution), total current and power (sum of all
+  packs, positive = charging), highest and lowest cell voltage, cell spread
 - the location of the highest and lowest cell (`pack #2, cell 10`)
+- BMS version and product version (as reported by the master, e.g. `AIO_5.8_...`)
 - stream connectivity, last frame time, frame counter, invalid-frame counter
   (frames failing the checksum are dropped), decoder self-check
 - a **Raw capture** switch to log the raw stream to files for a few days
 
 For every pack (devices are created automatically when a pack is seen):
 
-- state of charge, pack voltage, pack current (sign and scale still being verified)
+- state of charge, pack voltage, current and power (positive = charging)
 - every cell voltage (mV); the number of cells (15 or 16) is taken from the data
 - highest cell, lowest cell, cell spread, number of the highest cell
 - raw status flags (diagnostic, hex; meaning not decoded yet)
@@ -158,6 +160,8 @@ exactly as received, for a limited time.
   folder. The folder can be changed in the options. Files older than the
   retention period (default 7 days) are deleted automatically.
 - **Format:** one JSON object per line: `{"t": "<UTC time>", "peer": "<ip>", "hex": "<raw bytes>"}`.
+  Data is written once per minute as a complete gzip block, so a file stays
+  readable with `zcat` even after a crash or restart.
 - **Size:** a few MB per day compressed, depending on the number of packs.
 
 Decode captures offline, without Home Assistant:
@@ -178,8 +182,10 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
   counted. The *Decoder self-check* sensor should read 100 %. If it is lower,
   the payload obfuscation of your firmware probably differs; please open an
   issue with an anonymized capture.
-- Pack voltage was checked against the inverter. The sign and scale of the
-  pack current, and the temperatures, are not confirmed yet.
+- Pack voltage and current were checked against the inverter (Sofar
+  ME3000SP): the summed pack current follows the inverter's battery current
+  (correlation 0.97) but reads about 15 % higher; the cause (BMS or
+  inverter measurement) is unknown. The temperatures are not confirmed yet.
 - Alarms, SoH, cycle count and daily energy totals are not decoded yet.
 - Only one WiFi module per listener. Use a second port for a second battery
   system.
@@ -191,6 +197,8 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
 | *Stream connected* stays off | Firewall from the module's VLAN to Home Assistant, Socket B server address and port, module IP filter in the integration. |
 | Connection is rejected (warning in the log) | The source IP filter does not match the module's IP. |
 | Values look wrong | *Decoder self-check* sensor, then open an issue with an anonymized capture. |
+| A pack device appears twice, one copy with only 11 entities | A ghost pack: the BMS occasionally sends a frame whose serial field is overwritten with other data (seen on 16-12-2026). Fixed in 0.3.0: such frames are dropped and only serials listed by the master are accepted. Open the stale device and choose **Delete**; packs that are still sending data cannot be deleted. |
+| An older capture file gives "invalid block type" with `zcat` | Files written before 0.3.0 could contain an unfinished block after a restart. `tools/decode_capture.py` reads them anyway. Since 0.3.0 files are written in complete blocks every minute. |
 | Setup fails: cannot listen on port | Another integration or add-on already uses the port; pick another port on both sides. |
 
 ## Development

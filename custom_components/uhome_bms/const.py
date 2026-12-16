@@ -23,6 +23,11 @@ CONFIG_CAPTURE_SUBDIR: Final = "uhome_bms_captures"
 # No frame for this long -> entities become unavailable.
 STALE_AFTER_SECONDS: Final = 300
 
+# A pack (address + serial) is only accepted after this many valid frames,
+# unless the master already listed its serial. Protects against ghost packs.
+PACK_ACCEPT_FRAMES: Final = 3
+PACK_ACCEPT_WINDOW: Final = 120  # seconds
+
 # Decoder self-check: fraction of matching serial characters considered OK.
 KEY_OK_RATIO: Final = 0.95
 

@@ -50,6 +50,12 @@
       },
       "invalid_frames": {
         "default": "mdi:alert-circle-outline"
+      },
+      "bms_version": {
+        "default": "mdi:chip"
+      },
+      "product_version": {
+        "default": "mdi:information-outline"
       }
     },
     "switch": {

@@ -17,6 +17,7 @@ from homeassistant.const import (
     EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
+    UnitOfPower,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -77,6 +78,7 @@ PACK_SENSORS: tuple[PackSensorDescription, ...] = (
         device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
         value_fn=lambda pack: pack.soc,
     ),
     PackSensorDescription(
@@ -96,6 +98,15 @@ PACK_SENSORS: tuple[PackSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         value_fn=lambda pack: pack.summary.current if pack.summary else None,
+    ),
+    PackSensorDescription(
+        key="power",
+        translation_key="pack_power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda pack: pack.summary.power if pack.summary else None,
     ),
     PackSensorDescription(
         key="cell_max", translation_key="cell_max", value_fn=lambda p: p.cell_max_mv, **_MV
@@ -150,6 +161,11 @@ def _master_summary(hub: UhomeBmsHub) -> protocol.Summary | None:
     return master.summary if master else None
 
 
+def _version(hub: UhomeBmsHub, command: int) -> str | None:
+    master = hub.packs.get(protocol.MASTER_ADDRESS)
+    return master.versions.get(command) if master else None
+
+
 def _location(hub: UhomeBmsHub, which: str) -> str | None:
     summary = _master_summary(hub)
     if summary is None:
@@ -157,6 +173,14 @@ def _location(hub: UhomeBmsHub, which: str) -> str | None:
     if which == "max":
         return f"pack #{summary.max_cell_pack}, cell {summary.max_cell_index}"
     return f"pack #{summary.min_cell_pack}, cell {summary.min_cell_index}"
+
+
+def _system_sum(hub: UhomeBmsHub, attr: str) -> float | None:
+    """Sum of a summary value over all packs (None until every pack reported)."""
+    summaries = [pack.summary for pack in hub.packs.values()]
+    if not summaries or any(s is None for s in summaries):
+        return None
+    return round(sum(getattr(s, attr) for s in summaries), 1)
 
 
 def _system_delta(hub: UhomeBmsHub) -> int | None:
@@ -173,7 +197,26 @@ SYSTEM_SENSORS: tuple[SystemSensorDescription, ...] = (
         device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
         value_fn=lambda hub: (s.soc if (s := _master_summary(hub)) else None),
+    ),
+    SystemSensorDescription(
+        key="system_current",
+        translation_key="system_current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda hub: _system_sum(hub, "current"),
+    ),
+    SystemSensorDescription(
+        key="system_power",
+        translation_key="system_power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda hub: _system_sum(hub, "power"),
     ),
     SystemSensorDescription(
         key="system_cell_max",
@@ -202,6 +245,20 @@ SYSTEM_SENSORS: tuple[SystemSensorDescription, ...] = (
         key="system_cell_min_location",
         translation_key="system_cell_min_location",
         value_fn=lambda hub: _location(hub, "min"),
+    ),
+    SystemSensorDescription(
+        key="bms_version",
+        translation_key="bms_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        needs_fresh=False,
+        value_fn=lambda hub: _version(hub, protocol.CMD_BMS_VERSION),
+    ),
+    SystemSensorDescription(
+        key="product_version",
+        translation_key="product_version",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        needs_fresh=False,
+        value_fn=lambda hub: _version(hub, protocol.CMD_PRODUCT_VERSION),
     ),
     SystemSensorDescription(
         key="last_frame",

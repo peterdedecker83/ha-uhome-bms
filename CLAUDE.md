@@ -23,8 +23,8 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
 | Path | Purpose |
 |---|---|
 | `custom_components/uhome_bms/protocol.py` | Framing, unescape, CRC-16/ARC, seeded keystream, decoders, `PackState` |
-| `hub.py` | asyncio TCP server (read-only), state, stale timer, capture control, `Store` for capture end time |
-| `capture.py` | Thread that writes daily `capture-YYYY-MM-DD.jsonl.gz`, retention cleanup |
+| `hub.py` | asyncio TCP server (read-only), state, stale timer, capture control, `Store` for capture end time, ghost-pack filter (`_accept_pack`: serial listed by master 0x1032 or 3 valid frames) |
+| `capture.py` | Thread that writes daily `capture-YYYY-MM-DD.jsonl.gz` as one complete gzip member per minute (crash-safe), retention cleanup; flushed on `EVENT_HOMEASSISTANT_STOP` |
 | `sensor.py` / `binary_sensor.py` / `switch.py` | Entities; pack devices are added on first frame (dispatcher `signal_new_pack`) |
 | `config_flow.py` | Port, optional source IP, disclaimer checkbox; options = capture dir/retention/default hours |
 | `tools/decode_capture.py` | Offline decoder for `.jsonl.gz`, `.bin` and old `bms_listen.py` logs |
@@ -63,13 +63,15 @@ Commands (payload after XOR):
 
 | Cmd | Len | Decoded |
 |---|---|---|
-| `1000` | 30 | summary: `[0:2]` pack voltage ×0.1 V (*verified* 50.2 V vs inverter), `[2:4]` current (raw−32767)×0.1 A (0 at rest; sign/scale unconfirmed), `[4]` unknown (`02` master, `00` slaves), `[5]` SoC % (1 byte here; localnodes reads u16/10), `[7:9]` max cell mV, `[9:11]` min cell mV, `[11]` max cell idx, `[12]` max pack position, `[14]` min cell idx, `[15]` min pack position, `[16:18]` probably temperatures. **On the master the max/min fields are the system aggregate** (pack position 1 = A0, 2 = 01, ...). Rest unknown (localnodes: status, daily charge/discharge totals). |
+| `1000` | 30 | summary: `[0:2]` pack voltage ×0.1 V (*verified* 50.2 V vs inverter), `[2:4]` current (32767−raw)×0.1 A, i.e. **BMS raw < 32767 = charging** (*verified* 16-12 against the Sofar: sign matches; per-pack values are the pack's own current — the 4 packs together read ~1.15× the Sofar battery current, correlation 0.97 on 1-min means; the integration reports positive = charging), `[4:6]` SoC: **master u16 ×0.1 %** (0x0283 = 64.3 %), **slaves `[4]`=0 and `[5]` whole %**, `[7:9]` max cell mV, `[9:11]` min cell mV, `[11]` max cell idx, `[12]` max pack position, `[14]` min cell idx, `[15]` min pack position, `[16:18]` probably temperatures. **On the master the max/min fields are the system aggregate** (pack position 1 = A0, 2 = 01, ...). Rest unknown (localnodes: status, daily charge/discharge totals). |
 | `1001` | 8 | status/alarm flags? all zero except `[2] = 08` on the imbalanced pack (possible cell over-voltage warning — unconfirmed). Raw hex exposed as diagnostic sensor. |
 | `1002` | 1 | unknown (`01` everywhere) |
 | `1003` | 1 | unknown (`14` master, `00` slaves) |
 | `1005` | 2N | N cell voltages u16 BE mV; N = len/2 (15 here, 16 on the ESP variant) |
 | `1021` | 3 | probably temperatures; offset unconfirmed (we use −50; localnodes assumes −40) |
 | `1032` | 20 / 77 | `[0]` = number of serials (01 slave, 04 master) + 19-byte serials |
+| `3024` | 16 | master only, every ~10–60 min: NUL-padded ASCII BMS version, `AB_16CELLS_2.1` |
+| `3025` | 32 | master only: NUL-padded ASCII product version, `AIO_5.8_V157D_23042702` |
 | `5001` | 7 | link test (payload `ff…` after XOR). Never answer it: we are read-only. |
 
 History: v0.1.0 used a hard-coded key and the reversed escape mapping. That
@@ -78,11 +80,24 @@ which were patched with a key correction. All of that is gone in v0.2.0.
 
 ## Open work (good next tasks)
 
-1. Confirm pack current sign/scale during charge and discharge (compare with
-   `sensor.sofar_battery_power` / voltage at the same moment), then decode
-   the remaining `1000` bytes (status, daily totals) and `1001` flags.
+Known BMS quirk: about once per night the BMS sends a **CRC-valid** frame whose
+serial field is overwritten (seen: `1415B12S 0d22 0d23 0d21 0d25 184`, i.e.
+cell-voltage-like u16 values in bytes 8–15). This created the ghost "pack 03"
+in 0.2.0. Since 0.3.0: serials must match `[0-9A-Z]{19}` and, once the master
+listed the serials (0x1032), only listed serials are accepted.
+
+Master summary: max/min cell fields are the system aggregate, but **voltage
+and current are the master pack's own** (it carries ~25 % of the Sofar
+current, like the other packs). System current/power = sum over all packs.
+Observed 16-12 (charge pulses): the imbalanced pack 01 takes only ~12 % of
+the current (pack 02 ~48 %), its cell 10 peaks at 3.555 V and the pulses stop
+there; its spread grows from ~115 mV at rest to ~234 mV while charging.
+
+1. Explain the ~15 % current scale difference vs the Sofar (check during
+   discharge too), then decode the remaining `1000` bytes (status, daily
+   totals) and `1001` flags.
 2. Confirm temperatures (`1021` and `1000[16:18]`): offset 40 or 50.
-3. Check whether the master's voltage/current are system or own-pack values.
+3. Is the master SoC (0.1 %) the system SoC? It tracks the Sofar SoC.
 4. List any other commands from a capture of an hour or longer.
 
 ## Dev commands

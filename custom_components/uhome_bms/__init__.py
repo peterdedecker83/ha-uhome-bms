@@ -7,10 +7,11 @@ or any installer. Read-only: this integration never sends data to the BMS.
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
@@ -89,6 +90,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: UhomeBmsConfigEntry) -> 
         ) from err
     entry.runtime_data = hub
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_update))
+
+    async def _flush_on_stop(_event: Event) -> None:
+        # Config entries are not unloaded on shutdown: flush the capture.
+        await hub.async_flush_capture()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -103,3 +112,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: UhomeBmsConfigEntry) ->
     if unloaded:
         await entry.runtime_data.async_stop()
     return unloaded
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: UhomeBmsConfigEntry, device: DeviceEntry
+) -> bool:
+    """Allow deleting a pack device that is not part of the live stream.
+
+    The system device and packs that currently send data cannot be removed
+    (they would come back immediately).
+    """
+    hub = entry.runtime_data
+    active = {f"{entry.entry_id}_system"} | {
+        f"{entry.entry_id}_{pack.serial}" for pack in hub.packs.values()
+    }
+    return not any(
+        domain == DOMAIN and identifier in active
+        for domain, identifier in device.identifiers
+    )
