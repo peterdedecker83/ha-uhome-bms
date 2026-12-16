@@ -1,0 +1,218 @@
+# Uhome / AOBOET BMS monitor – cell overview card (built-in cards only).
+# Dashboard → Edit → Add card → Manual, paste this file.
+# Entity IDs assume Home Assistant created them with English names
+# (system language English). Check one under Settings → Entities and
+# search/replace if yours differ (e.g. "_cel_10" instead of "_cell_10").
+# Pack names follow the address: A0 (master), 01, 02, 03.
+# Labels are in Dutch; change the "name:" fields as you like.
+type: vertical-stack
+cards:
+  - type: glance
+    title: Batterij – cellen (geheel)
+    columns: 5
+    show_icon: false
+    entities:
+      - entity: sensor.uhome_bms_lowest_cell
+        name: Laagste cel
+      - entity: sensor.uhome_bms_highest_cell
+        name: Hoogste cel
+      - entity: sensor.uhome_bms_cell_spread
+        name: Afwijking
+      - entity: sensor.uhome_bms_highest_cell_location
+        name: Hoogste cel in
+      - entity: binary_sensor.uhome_bms_stream_connected
+        name: Data
+  - type: glance
+    title: Pack A0 (master)
+    columns: 5
+    show_icon: false
+    entities:
+      - entity: sensor.uhome_bms_pack_a0_master_lowest_cell
+        name: Laagste
+      - entity: sensor.uhome_bms_pack_a0_master_highest_cell
+        name: Hoogste
+      - entity: sensor.uhome_bms_pack_a0_master_cell_spread
+        name: Afwijking
+      - entity: sensor.uhome_bms_pack_a0_master_highest_cell_number
+        name: Hoogste nr.
+      - entity: sensor.uhome_bms_pack_a0_master_current
+        name: Stroom
+      - entity: sensor.uhome_bms_pack_a0_master_cell_1
+        name: "1"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_2
+        name: "2"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_3
+        name: "3"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_4
+        name: "4"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_5
+        name: "5"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_6
+        name: "6"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_7
+        name: "7"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_8
+        name: "8"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_9
+        name: "9"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_10
+        name: "10"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_11
+        name: "11"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_12
+        name: "12"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_13
+        name: "13"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_14
+        name: "14"
+      - entity: sensor.uhome_bms_pack_a0_master_cell_15
+        name: "15"
+  - type: glance
+    title: Pack 01
+    columns: 5
+    show_icon: false
+    entities:
+      - entity: sensor.uhome_bms_pack_01_lowest_cell
+        name: Laagste
+      - entity: sensor.uhome_bms_pack_01_highest_cell
+        name: Hoogste
+      - entity: sensor.uhome_bms_pack_01_cell_spread
+        name: Afwijking
+      - entity: sensor.uhome_bms_pack_01_highest_cell_number
+        name: Hoogste nr.
+      - entity: sensor.uhome_bms_pack_01_current
+        name: Stroom
+      - entity: sensor.uhome_bms_pack_01_cell_1
+        name: "1"
+      - entity: sensor.uhome_bms_pack_01_cell_2
+        name: "2"
+      - entity: sensor.uhome_bms_pack_01_cell_3
+        name: "3"
+      - entity: sensor.uhome_bms_pack_01_cell_4
+        name: "4"
+      - entity: sensor.uhome_bms_pack_01_cell_5
+        name: "5"
+      - entity: sensor.uhome_bms_pack_01_cell_6
+        name: "6"
+      - entity: sensor.uhome_bms_pack_01_cell_7
+        name: "7"
+      - entity: sensor.uhome_bms_pack_01_cell_8
+        name: "8"
+      - entity: sensor.uhome_bms_pack_01_cell_9
+        name: "9"
+      - entity: sensor.uhome_bms_pack_01_cell_10
+        name: "10"
+      - entity: sensor.uhome_bms_pack_01_cell_11
+        name: "11"
+      - entity: sensor.uhome_bms_pack_01_cell_12
+        name: "12"
+      - entity: sensor.uhome_bms_pack_01_cell_13
+        name: "13"
+      - entity: sensor.uhome_bms_pack_01_cell_14
+        name: "14"
+      - entity: sensor.uhome_bms_pack_01_cell_15
+        name: "15"
+  - type: glance
+    title: Pack 02
+    columns: 5
+    show_icon: false
+    entities:
+      - entity: sensor.uhome_bms_pack_02_lowest_cell
+        name: Laagste
+      - entity: sensor.uhome_bms_pack_02_highest_cell
+        name: Hoogste
+      - entity: sensor.uhome_bms_pack_02_cell_spread
+        name: Afwijking
+      - entity: sensor.uhome_bms_pack_02_highest_cell_number
+        name: Hoogste nr.
+      - entity: sensor.uhome_bms_pack_02_current
+        name: Stroom
+      - entity: sensor.uhome_bms_pack_02_cell_1
+        name: "1"
+      - entity: sensor.uhome_bms_pack_02_cell_2
+        name: "2"
+      - entity: sensor.uhome_bms_pack_02_cell_3
+        name: "3"
+      - entity: sensor.uhome_bms_pack_02_cell_4
+        name: "4"
+      - entity: sensor.uhome_bms_pack_02_cell_5
+        name: "5"
+      - entity: sensor.uhome_bms_pack_02_cell_6
+        name: "6"
+      - entity: sensor.uhome_bms_pack_02_cell_7
+        name: "7"
+      - entity: sensor.uhome_bms_pack_02_cell_8
+        name: "8"
+      - entity: sensor.uhome_bms_pack_02_cell_9
+        name: "9"
+      - entity: sensor.uhome_bms_pack_02_cell_10
+        name: "10"
+      - entity: sensor.uhome_bms_pack_02_cell_11
+        name: "11"
+      - entity: sensor.uhome_bms_pack_02_cell_12
+        name: "12"
+      - entity: sensor.uhome_bms_pack_02_cell_13
+        name: "13"
+      - entity: sensor.uhome_bms_pack_02_cell_14
+        name: "14"
+      - entity: sensor.uhome_bms_pack_02_cell_15
+        name: "15"
+  - type: glance
+    title: Pack 03
+    columns: 5
+    show_icon: false
+    entities:
+      - entity: sensor.uhome_bms_pack_03_lowest_cell
+        name: Laagste
+      - entity: sensor.uhome_bms_pack_03_highest_cell
+        name: Hoogste
+      - entity: sensor.uhome_bms_pack_03_cell_spread
+        name: Afwijking
+      - entity: sensor.uhome_bms_pack_03_highest_cell_number
+        name: Hoogste nr.
+      - entity: sensor.uhome_bms_pack_03_current
+        name: Stroom
+      - entity: sensor.uhome_bms_pack_03_cell_1
+        name: "1"
+      - entity: sensor.uhome_bms_pack_03_cell_2
+        name: "2"
+      - entity: sensor.uhome_bms_pack_03_cell_3
+        name: "3"
+      - entity: sensor.uhome_bms_pack_03_cell_4
+        name: "4"
+      - entity: sensor.uhome_bms_pack_03_cell_5
+        name: "5"
+      - entity: sensor.uhome_bms_pack_03_cell_6
+        name: "6"
+      - entity: sensor.uhome_bms_pack_03_cell_7
+        name: "7"
+      - entity: sensor.uhome_bms_pack_03_cell_8
+        name: "8"
+      - entity: sensor.uhome_bms_pack_03_cell_9
+        name: "9"
+      - entity: sensor.uhome_bms_pack_03_cell_10
+        name: "10"
+      - entity: sensor.uhome_bms_pack_03_cell_11
+        name: "11"
+      - entity: sensor.uhome_bms_pack_03_cell_12
+        name: "12"
+      - entity: sensor.uhome_bms_pack_03_cell_13
+        name: "13"
+      - entity: sensor.uhome_bms_pack_03_cell_14
+        name: "14"
+      - entity: sensor.uhome_bms_pack_03_cell_15
+        name: "15"
+  - type: history-graph
+    title: Afwijking binnen de packs (48 u)
+    hours_to_show: 48
+    entities:
+      - entity: sensor.uhome_bms_cell_spread
+        name: Geheel
+      - entity: sensor.uhome_bms_pack_a0_master_cell_spread
+        name: Pack A0
+      - entity: sensor.uhome_bms_pack_01_cell_spread
+        name: Pack 01
+      - entity: sensor.uhome_bms_pack_02_cell_spread
+        name: Pack 02
+      - entity: sensor.uhome_bms_pack_03_cell_spread
+        name: Pack 03

@@ -197,3 +197,39 @@ def test_version_frames() -> None:
     assert packs[protocol.MASTER_ADDRESS].versions == {
         protocol.CMD_PRODUCT_VERSION: "AIO_5.8_V157D_23042702"
     }
+
+
+def _summary_plain(volt: float, raw_i: int, soc: int) -> bytes:
+    return (
+        int(volt * 10).to_bytes(2, "big") + raw_i.to_bytes(2, "big")
+        + bytes([0, soc, 0]) + bytes.fromhex("0d160d10" "0a010101") + b"\x00" * 15
+    )
+
+
+def _frame(plain: bytes, command: int = 0x1000) -> object:
+    return protocol.Frame(
+        command=command, serial="TESTPACK0000000SLV1", address=0x01, sequence=1,
+        seed=0x291E5717, payload=protocol.xor_payload(plain, 0x291E5717),
+    )
+
+
+def test_garbage_summary_is_rejected() -> None:
+    packs: dict = {}
+    protocol.apply_frame(packs, _frame(_summary_plain(50.2, 32767, 60)))
+    # Seen live: CRC-valid summary with 357.5 V / +165 A.
+    assert protocol.apply_frame(packs, _frame(_summary_plain(357.5, 31117, 61))) is None
+    assert packs[0x01].rejected_frames == 1
+    assert packs[0x01].summary.voltage == 50.2
+
+
+def test_single_odd_value_is_smoothed() -> None:
+    packs: dict = {}
+    for soc in (49, 49, 0, 49, 49):  # seen live: SoC 0 for one frame
+        protocol.apply_frame(packs, _frame(_summary_plain(49.7, 32767 + 74, soc)))
+        if packs[0x01].summary is not None and len(packs[0x01]._summaries) >= 3:
+            assert packs[0x01].soc == 49
+    cells = bytes.fromhex("0d16") * 15
+    spike = bytes.fromhex("0d16") * 9 + bytes.fromhex("0ea0") + bytes.fromhex("0d16") * 5
+    for plain in (cells, cells, spike):
+        protocol.apply_frame(packs, _frame(plain, 0x1005))
+    assert packs[0x01].cells_mv[9] == 3350

@@ -43,7 +43,8 @@ For the whole system (from the master pack's summary):
 
 For every pack (devices are created automatically when a pack is seen):
 
-- state of charge, pack voltage, current and power (positive = charging)
+- pack voltage, current and power (positive = charging); the SoC on a slave
+  pack is a copy of the system SoC, not the pack's own
 - every cell voltage (mV); the number of cells (15 or 16) is taken from the data
 - highest cell, lowest cell, cell spread, number of the highest cell
 - raw status flags (diagnostic, hex; meaning not decoded yet)
@@ -52,6 +53,18 @@ For every pack (devices are created automatically when a pack is seen):
 A large cell spread in one pack while the others are balanced (for example
 150 mV against 5 mV) is a typical reason why a battery stops charging long
 before it is full: one cell reaches its over-voltage limit first.
+
+## Dashboard card
+
+[`examples/dashboard-card.yaml`](examples/dashboard-card.yaml) is a ready-made
+card that uses only built-in cards: the lowest cell, highest cell and spread
+for the whole battery and for every pack, all cell voltages per pack, the
+current per pack and a 48-hour graph of the cell spread. It leaves out what
+your inverter and the energy dashboard already show (SoC, total power).
+
+Add it via **Dashboard → Edit → Add card → Manual** and paste the file.
+The entity IDs assume English entity names; check one under
+**Settings → Entities** and search/replace if yours differ.
 
 ## How it works
 
@@ -183,9 +196,15 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
   the payload obfuscation of your firmware probably differs; please open an
   issue with an anonymized capture.
 - Pack voltage and current were checked against the inverter (Sofar
-  ME3000SP): the summed pack current follows the inverter's battery current
-  (correlation 0.97) but reads about 15 % higher; the cause (BMS or
-  inverter measurement) is unknown. The temperatures are not confirmed yet.
+  ME3000SP) over a full day of charging and discharging: the summed pack
+  current follows the inverter's battery current (correlation 0.996) but
+  reads about 19 % higher; the cause (BMS or inverter measurement) is
+  unknown. The temperatures are not confirmed yet.
+- The BMS now and then sends a frame with a valid checksum but garbage
+  content (wrong serial, or e.g. 357 V / 165 A, or SoC 0 for one frame).
+  Frames outside hard limits are dropped, and all values are the median of
+  the last three frames, so single odd frames never reach the sensors. This
+  adds a few seconds of delay.
 - Alarms, SoH, cycle count and daily energy totals are not decoded yet.
 - Only one WiFi module per listener. Use a second port for a second battery
   system.

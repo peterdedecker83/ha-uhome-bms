@@ -29,6 +29,7 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
 | `config_flow.py` | Port, optional source IP, disclaimer checkbox; options = capture dir/retention/default hours |
 | `tools/decode_capture.py` | Offline decoder for `.jsonl.gz`, `.bin` and old `bms_listen.py` logs |
 | `tools/anonymize_capture.py` | Replace serials (header + 0x1032 payload), recompute CRC |
+| `examples/dashboard-card.yaml` | Built-in-cards dashboard card (cells per pack, min/max/spread) |
 | `tests/fixtures/capture_anonymized.bin` | 238 frames, 4 packs, ~95 s, anonymized, CRC recomputed |
 
 ## Protocol notes (reverse engineered, Dec 2026)
@@ -89,6 +90,21 @@ listed the serials (0x1032), only listed serials are accepted. Since 0.3.1
 serial at setup, and devices whose serial is not in the master list as soon
 as that list arrives (the 0x1032 list is authoritative).
 
+Payload corruption too (16-12, ~7 per day): CRC-valid summaries with e.g.
+357.5 V / +165 A, 0.8 V / +438 A, or SoC 0/12 for a single frame, and the
+occasional cell frame that looks like another pack's data. Since 0.4.0
+`protocol.apply_frame` drops summaries outside hard limits (30–65 V,
+|I| ≤ 200 A, SoC 0–100) and publishes the median of the last 3 accepted
+summaries / cell frames (`PackState._summaries`, `_cells`).
+
+Slave SoC is a copy of the system SoC (all slaves identical, whole %); the
+master gives it in 0.1 % and tracks the Sofar SoC (+0.4 %, Sofar floors).
+
+Full-day check vs the Sofar (16-12): sum of pack currents = 1.19 × Sofar
+battery current − 0.7 A, correlation 0.996 (charge ratio 1.14, discharge
+1.23). Pack 01 (imbalanced) takes ~11 % of the charge current and almost
+nothing (~0 A) during discharge, while 02 carries ~45 %.
+
 Master summary: max/min cell fields are the system aggregate, but **voltage
 and current are the master pack's own** (it carries ~25 % of the Sofar
 current, like the other packs). System current/power = sum over all packs.
@@ -96,7 +112,7 @@ Observed 16-12 (charge pulses): the imbalanced pack 01 takes only ~12 % of
 the current (pack 02 ~48 %), its cell 10 peaks at 3.555 V and the pulses stop
 there; its spread grows from ~115 mV at rest to ~234 mV while charging.
 
-1. Explain the ~15 % current scale difference vs the Sofar (check during
+1. Explain the ~19 % current scale difference vs the Sofar (check during
    discharge too), then decode the remaining `1000` bytes (status, daily
    totals) and `1001` flags.
 2. Confirm temperatures (`1021` and `1000[16:18]`): offset 40 or 50.

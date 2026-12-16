@@ -30,9 +30,11 @@ verified against our own capture (all frames pass the CRC). See CLAUDE.md.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import re
+from statistics import median
 import struct
 
 FRAME_START = 0x5E
@@ -54,6 +56,13 @@ MASTER_ADDRESS = 0xA0
 HEADER_LEN = 35
 SERIAL_LEN = 19
 MAX_CELLS = 32
+
+# Plausibility limits for a summary frame. The BMS occasionally sends a
+# CRC-valid frame with garbage in it (e.g. 357.5 V / +165 A, or SoC 0 for one
+# frame); such frames are rejected or smoothed out (see PackState).
+PACK_V_MIN, PACK_V_MAX = 30.0, 65.0
+PACK_I_MAX = 200.0
+FILTER_DEPTH = 3  # values are the median of the last 3 accepted frames
 
 # Plausibility window for an LFP cell voltage in mV. Values outside are
 # reported as None (decoder problem or sensor fault, never trust them).
@@ -263,6 +272,44 @@ def decode_summary(plain: bytes, master: bool = False) -> Summary | None:
     )
 
 
+def summary_plausible(summary: Summary) -> bool:
+    """Hard limits; frames outside them are garbage and dropped entirely."""
+    return (
+        PACK_V_MIN <= summary.voltage <= PACK_V_MAX
+        and abs(summary.current) <= PACK_I_MAX
+        and 0 <= summary.soc <= 100
+        and summary.max_cell_mv is not None
+        and summary.min_cell_mv is not None
+    )
+
+
+def _median_summary(history: deque[Summary]) -> Summary:
+    """Field-wise median of the recent summaries (indices from the newest)."""
+    latest = history[-1]
+    if len(history) < FILTER_DEPTH:
+        return latest
+    return replace(
+        latest,
+        voltage=round(median(s.voltage for s in history), 1),
+        current=round(median(s.current for s in history), 1),
+        soc=round(median(s.soc for s in history), 1),
+        max_cell_mv=int(median(s.max_cell_mv for s in history)),  # type: ignore[misc]
+        min_cell_mv=int(median(s.min_cell_mv for s in history)),  # type: ignore[misc]
+    )
+
+
+def _median_cells(history: deque[list[int | None]]) -> list[int | None]:
+    """Per-cell median of the recent cell frames (None values ignored)."""
+    latest = history[-1]
+    if len(history) < FILTER_DEPTH:
+        return latest
+    out: list[int | None] = []
+    for i in range(len(latest)):
+        values = [frame[i] for frame in history if frame[i] is not None]
+        out.append(int(median(values)) if values else None)
+    return out
+
+
 def decode_cells(plain: bytes) -> list[int | None] | None:
     """Decode N cell voltages (mV); N = payload length / 2 (15 or 16)."""
     count = len(plain) // 2
@@ -334,6 +381,13 @@ class PackState:
     summary: Summary | None = None
     status_raw: bytes | None = None
     versions: dict[int, str] = field(default_factory=dict)
+    rejected_frames: int = 0
+    _summaries: deque[Summary] = field(
+        default_factory=lambda: deque(maxlen=FILTER_DEPTH), repr=False
+    )
+    _cells: deque[list[int | None]] = field(
+        default_factory=lambda: deque(maxlen=FILTER_DEPTH), repr=False
+    )
 
     @property
     def is_master(self) -> bool:
@@ -389,13 +443,21 @@ def apply_frame(packs: dict[int, PackState], frame: Frame) -> PackState | None:
         return pack
     if frame.msg_type == TYPE_SUMMARY:
         summary = decode_summary(plain, master=frame.address == MASTER_ADDRESS)
-        if summary is not None:
-            pack.summary = summary
-            pack.soc = summary.soc
+        if summary is None or not summary_plausible(summary):
+            pack.rejected_frames += 1
+            return None
+        pack._summaries.append(summary)
+        pack.summary = _median_summary(pack._summaries)
+        pack.soc = pack.summary.soc
     elif frame.msg_type == TYPE_CELLS:
         cells = decode_cells(plain)
-        if cells is not None:
-            pack.cells_mv = cells
+        if cells is None:
+            pack.rejected_frames += 1
+            return None
+        if pack._cells and len(pack._cells[-1]) != len(cells):
+            pack._cells.clear()
+        pack._cells.append(cells)
+        pack.cells_mv = _median_cells(pack._cells)
     elif frame.msg_type == TYPE_TEMPS:
         pack.temperatures = decode_temperatures(plain)
     elif frame.msg_type == TYPE_STATUS:

@@ -45,6 +45,7 @@ async def async_get_config_entry_diagnostics(
                 "serial": protocol.mask_serial(pack.serial),
                 "soc": pack.soc,
                 "cell_count": pack.cell_count,
+                "rejected_frames": pack.rejected_frames,
                 "cells_mv": pack.cells_mv,
                 "temperatures_experimental": pack.temperatures,
                 "summary": asdict(pack.summary) if pack.summary else None,

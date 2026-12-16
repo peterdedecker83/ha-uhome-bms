@@ -118,6 +118,14 @@ async def test_stream_to_entities_and_capture(
     assert hass.states.get(entities[f"{entry.entry_id}_{serial_01}_soc"]).state == "56.0"
     location = hass.states.get(entities[f"{entry.entry_id}_system_cell_max_location"])
     assert location.state == "pack #2, cell 10"
+    devreg = dr.async_get(hass)
+    all_devices = dr.async_entries_for_config_entry(devreg, entry.entry_id)
+    system = next(
+        d for d in all_devices if (DOMAIN, f"{entry.entry_id}_system") in d.identifiers
+    )
+    packs = [d for d in all_devices if d.id != system.id]
+    assert len(packs) == 4
+    assert all(d.via_device_id == system.id for d in packs)
     connected = hass.states.get(entities[f"{entry.entry_id}_stream_connected"])
     assert connected.state == "on"
 
