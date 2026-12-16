@@ -36,6 +36,35 @@ def test_escape_roundtrip() -> None:
     assert 0x7E not in protocol.escape(data)
 
 
+def test_escape_mapping() -> None:
+    # Verified with the CRC on real frames: 01 means "+1", 02 means "itself".
+    assert protocol.unescape(bytes.fromhex("5d01 5d02 7d01 7d02")) == bytes.fromhex("5e5d7e7d")
+
+
+def test_keystream_generator() -> None:
+    assert protocol.keystream(0x291E5717, 12).hex() == "e6f8bbcbbc10ab6dca4953ac"
+
+
+def test_every_fixture_frame_passes_crc() -> None:
+    raw = FIXTURE.read_bytes()
+    parts = [p for p in raw.split(b"\x7e") if p.startswith(b"\x5e")]
+    assert len(parts) == 238
+    for part in parts:
+        body = protocol.unescape(part[1:])
+        assert protocol.crc16_arc(body[:-2]).to_bytes(2, "big") == body[-2:]
+
+
+def test_corrupted_frame_is_dropped() -> None:
+    raw = bytearray(FIXTURE.read_bytes())
+    end = raw.index(0x7E)
+    raw[40] ^= 0x01  # flip a payload bit of the first frame
+    parser = protocol.FrameParser()
+    frames = parser.feed(bytes(raw))
+    assert parser.bad_frames == 1
+    assert len(frames) == 237
+    assert end > 40
+
+
 def test_parser_handles_split_chunks() -> None:
     raw = FIXTURE.read_bytes()
     whole = protocol.FrameParser().feed(raw)
@@ -51,8 +80,11 @@ def test_four_packs_decoded(packs: dict) -> None:
     assert sorted(packs) == [0x01, 0x02, 0x03, 0xA0]
     for pack in packs.values():
         assert pack.soc == 56
+        assert pack.cell_count == 15
         assert all(c is not None for c in pack.cells_mv)
         assert all(3200 < c < 3500 for c in pack.cells_mv)
+        assert pack.summary.voltage == pytest.approx(50.2, abs=0.15)
+        assert abs(pack.summary.current) < 1
 
 
 def test_imbalanced_pack_detected(packs: dict) -> None:
@@ -85,7 +117,22 @@ def test_key_self_check() -> None:
         if f.msg_type == protocol.TYPE_SERIALS and f.address != protocol.MASTER_ADDRESS
     ]
     assert ratios
-    assert min(ratios) >= 0.8
+    assert min(ratios) == 1.0
+
+
+def test_sixteen_cells() -> None:
+    plain = bytes.fromhex("0d16") * 16
+    assert protocol.decode_cells(plain) == [3350] * 16
+
+
+def test_build_body_roundtrip() -> None:
+    frame = protocol.Frame(
+        command=0x1005, serial="TESTPACK0000000ABCD", address=0x01, sequence=7,
+        seed=0x291E5717, payload=protocol.xor_payload(bytes.fromhex("0d16") * 16, 0x291E5717),
+    )
+    parsed = protocol.parse_body(protocol.build_body(frame))
+    assert parsed == frame
+    assert protocol.decode_cells(parsed.plain) == [3350] * 16
 
 
 def test_out_of_range_cell_is_none() -> None:

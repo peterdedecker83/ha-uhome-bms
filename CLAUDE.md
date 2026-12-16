@@ -22,76 +22,68 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
 
 | Path | Purpose |
 |---|---|
-| `custom_components/uhome_bms/protocol.py` | Framing, unescape, XOR keystream, decoders, `PackState` |
+| `custom_components/uhome_bms/protocol.py` | Framing, unescape, CRC-16/ARC, seeded keystream, decoders, `PackState` |
 | `hub.py` | asyncio TCP server (read-only), state, stale timer, capture control, `Store` for capture end time |
 | `capture.py` | Thread that writes daily `capture-YYYY-MM-DD.jsonl.gz`, retention cleanup |
 | `sensor.py` / `binary_sensor.py` / `switch.py` | Entities; pack devices are added on first frame (dispatcher `signal_new_pack`) |
 | `config_flow.py` | Port, optional source IP, disclaimer checkbox; options = capture dir/retention/default hours |
 | `tools/decode_capture.py` | Offline decoder for `.jsonl.gz`, `.bin` and old `bms_listen.py` logs |
-| `tools/anonymize_capture.py` | Replace serials + site id before sharing |
-| `tests/fixtures/capture_anonymized.bin` | 238 frames, 4 packs, ~95 s, anonymized |
+| `tools/anonymize_capture.py` | Replace serials (header + 0x1032 payload), recompute CRC |
+| `tests/fixtures/capture_anonymized.bin` | 238 frames, 4 packs, ~95 s, anonymized, CRC recomputed |
 
 ## Protocol notes (reverse engineered, Dec 2026)
+
+Sources: own captures of the USR-WIFI232 variant (4 packs, 15S) and the
+localnodes.net write-up "Decoding the Uhome 5 kWh battery protocol for Home
+Assistant" (ESP variant, 16S). Everything below marked *verified* was checked
+against our capture.
 
 Physical: BMS master RS232 57600 8N1 → USR-WIFI232 (transparent mode).
 Network A: TCP client to `iot.uhomeenergy.com:9999` (cloud). Socket B default
 `10.10.100.100:18899` (probably the app's local mode). The BMS pushes frames
 every ~2–4 s; the module copies serial data to both sockets.
 
-Frame: `0x5E | escaped body | 0x7E`. Escapes: `5D01→5D`, `5D02→5E`,
-`7D01→7D`, `7D02→7E`. Body offsets:
+Frame: `0x5E | escaped body | 0x7E`. Escapes (*verified*: with this mapping
+all 238 captured frames pass the CRC, with the reverse mapping only 115):
+`5D01→5E`, `5D02→5D`, `7D01→7E`, `7D02→7D`.
 
 | Off | Len | Meaning |
 |---|---|---|
-| 0 | 1 | class: `0x10` telemetry, `0x50` seen once per ~30 s (type 01, 7 bytes, undecoded) |
-| 1 | 1 | type |
+| 0 | 2 | command BE: `0x10xx` telemetry, `0x5001` link test |
 | 2 | 19 | pack serial (ASCII) |
-| 21 | 5 | `02 01 ff ff ff` constant |
-| 26 | 1 | pack address: `A0` master, `01`, `02`, `03` slaves |
+| 21 | 2 | version: `02 01` here, `02 07` on the ESP variant |
+| 23 | 4 | flags; last byte = pack address `A0` master, `01`–`03` slaves |
 | 27 | 2 | sequence, +1 per frame, shared counter |
-| 29 | 4 | constant per installation (site/session id?), zeroed in fixtures |
-| 33 | 2 | payload length (BE) |
-| 35 | n | payload, XOR with `protocol.KEYSTREAM` |
-| -2 | 2 | checksum, algorithm unknown (tried CRC-16 variants over escaped/unescaped/plain data, sums: no match) |
+| 29 | 4 | keystream seed BE (`0x291E5717`, same on both known installations) |
+| 33 | 2 | payload length BE (*verified*: header + payload + CRC = body length) |
+| 35 | n | payload, XOR with `protocol.keystream(seed, n)` (*verified*) |
+| -2 | 2 | CRC-16/ARC BE over the unescaped body before the CRC (*verified*) |
 
-Types (payload after XOR):
+Commands (payload after XOR):
 
-| Type | Len | Decoded |
+| Cmd | Len | Decoded |
 |---|---|---|
-| `00` | 30 | summary: `[5]` SoC %, `[7:9]` max cell mV, `[9:11]` min cell mV, `[11]` max cell idx, `[12]` max pack position, `[14]` min cell idx, `[15]` min pack position. **On the master this is the system aggregate** (pack position 1 = A0, 2 = 01, ...). Other bytes unknown. |
-| `01` | 8 | status/alarm flags? `00 02 00 00 00 00 00 00` for three packs; the imbalanced pack shows `08` at `[2]` (possible cell over-voltage warning bit — unconfirmed). Undecoded, raw hex in diagnostics. |
-| `02` | 1 | unknown (`01` everywhere) |
-| `03` | 1 | unknown (`14` master, `00` slaves) |
-| `05` | 30 | 15 cell voltages, uint16 BE mV (15S LFP) |
-| `21` | 3 | probably temperatures, value − 50 = °C (gives ~19–23 °C). **Unconfirmed.** |
-| `32` | 20 / 77 | slave: 1 byte + own serial; master: 1 byte + 4 serials |
+| `1000` | 30 | summary: `[0:2]` pack voltage ×0.1 V (*verified* 50.2 V vs inverter), `[2:4]` current (raw−32767)×0.1 A (0 at rest; sign/scale unconfirmed), `[4]` unknown (`02` master, `00` slaves), `[5]` SoC % (1 byte here; localnodes reads u16/10), `[7:9]` max cell mV, `[9:11]` min cell mV, `[11]` max cell idx, `[12]` max pack position, `[14]` min cell idx, `[15]` min pack position, `[16:18]` probably temperatures. **On the master the max/min fields are the system aggregate** (pack position 1 = A0, 2 = 01, ...). Rest unknown (localnodes: status, daily charge/discharge totals). |
+| `1001` | 8 | status/alarm flags? all zero except `[2] = 08` on the imbalanced pack (possible cell over-voltage warning — unconfirmed). Raw hex exposed as diagnostic sensor. |
+| `1002` | 1 | unknown (`01` everywhere) |
+| `1003` | 1 | unknown (`14` master, `00` slaves) |
+| `1005` | 2N | N cell voltages u16 BE mV; N = len/2 (15 here, 16 on the ESP variant) |
+| `1021` | 3 | probably temperatures; offset unconfirmed (we use −50; localnodes assumes −40) |
+| `1032` | 20 / 77 | `[0]` = number of serials (01 slave, 04 master) + 19-byte serials |
+| `5001` | 7 | link test (payload `ff…` after XOR). Never answer it: we are read-only. |
 
-### Keystream status
-
-- Positions 1–76 were derived by XOR-ing type `32` payloads with the header
-  serials. Positions 0–1 were then replaced by `e6 fa` (the serial frame gives
-  `e7 f8`), derived from a summary where the max cell was cell 1. Position 10
-  was changed `53 → 50` because cell 6 came out exactly 768 mV high in all packs.
-  So the type `32` plaintext differs from the header serial at serial
-  index 0 and 9 (and pack 03 at index 13). Unknown why. The self-check
-  (`serial_match_ratio`) skips index 0 and 9.
-- Open question: is the keystream identical for every installation/firmware?
-  If not, derive it at runtime from type `32` frames + summary cross-checks.
-- Validation of the decoded values so far: summary max/min/idx matches the
-  cell frame of the same pack within a few mV, and the system aggregate
-  matched the one imbalanced pack (cell 10 ≈ 3.47 V, spread ≈ 160 mV) that
-  explained the observed charge stops.
+History: v0.1.0 used a hard-coded key and the reversed escape mapping. That
+produced a fake "+256 mV on cell 6" and a few serial-character mismatches,
+which were patched with a key correction. All of that is gone in v0.2.0.
 
 ## Open work (good next tasks)
 
-1. Decode pack voltage / current / remaining capacity / SoH / cycle count
-   (probably in the unknown bytes of type `00`, `01`, `02`, `03`, class `0x50`).
-   Method: long raw capture during charge and discharge, correlate with the
-   Sofar inverter's battery power and voltage in HA history.
-2. Confirm temperatures (type `21`) against the vendor app or a thermometer.
-3. Find the checksum algorithm (then drop frames that fail it).
-4. Runtime keystream derivation for other installations.
-5. Optional: map pack position numbers to addresses explicitly.
+1. Confirm pack current sign/scale during charge and discharge (compare with
+   `sensor.sofar_battery_power` / voltage at the same moment), then decode
+   the remaining `1000` bytes (status, daily totals) and `1001` flags.
+2. Confirm temperatures (`1021` and `1000[16:18]`): offset 40 or 50.
+3. Check whether the master's voltage/current are system or own-pack values.
+4. List any other commands from a capture of an hour or longer.
 
 ## Dev commands
 

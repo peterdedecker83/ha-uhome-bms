@@ -35,6 +35,7 @@ from .const import (
     MAX_CAPTURE_HOURS,
     SHARE_CAPTURE_DIR,
     STALE_AFTER_SECONDS,
+    signal_new_cells,
     signal_new_pack,
     signal_update,
 )
@@ -51,6 +52,7 @@ class HubStats:
     rejected_connections: int = 0
     bytes_received: int = 0
     frames: int = 0
+    invalid_frames: int = 0
     last_frame: datetime | None = None
     key_ratio: float | None = None
     key_warned: bool = False
@@ -138,8 +140,13 @@ class UhomeBmsHub:
                 self.stats.bytes_received += len(data)
                 if self._capture is not None:
                     self._capture.write(peer, data)
+                before = parser.bad_frames
                 for frame in parser.feed(data):
                     self._process_frame(frame)
+                if parser.bad_frames != before:
+                    self.stats.invalid_frames += parser.bad_frames - before
+                    _LOGGER.debug("Dropped %s frame(s) failing length/CRC check",
+                                  parser.bad_frames - before)
         except (ConnectionError, asyncio.IncompleteReadError) as err:
             _LOGGER.debug("Connection from %s ended: %s", peer, err)
         finally:
@@ -164,17 +171,21 @@ class UhomeBmsHub:
                     self.stats.key_warned = True
                     _LOGGER.warning(
                         "Decoder self-check failed (serial match %.0f%%): the "
-                        "obfuscation key of this installation probably differs. "
-                        "Values may be wrong; please open an issue with a raw capture",
+                        "payload obfuscation of this firmware probably differs. "
+                        "Values may be wrong; please open an issue with an "
+                        "anonymized raw capture",
                         ratio * 100,
                     )
         known = self.packs.get(frame.address)
         is_new = known is None or known.serial != frame.serial
+        cells_before = 0 if is_new or known is None else known.cell_count
         pack = protocol.apply_frame(self.packs, frame)
         if pack is None:
             return
         if is_new:
             async_dispatcher_send(self.hass, signal_new_pack(self.entry_id), pack.address)
+        if pack.cell_count != cells_before:
+            async_dispatcher_send(self.hass, signal_new_cells(self.entry_id), pack.address)
         self._schedule_stale()
         self._notify()
 

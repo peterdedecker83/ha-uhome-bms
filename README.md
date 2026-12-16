@@ -35,13 +35,14 @@ For the whole system (from the master pack's summary):
 
 - state of charge, highest and lowest cell voltage, cell spread
 - the location of the highest and lowest cell (`pack #2, cell 10`)
-- stream connectivity, last frame time, frame counter, decoder self-check
+- stream connectivity, last frame time, frame counter, invalid-frame counter
+  (frames failing the checksum are dropped), decoder self-check
 - a **Raw capture** switch to log the raw stream to files for a few days
 
 For every pack (devices are created automatically when a pack is seen):
 
-- state of charge
-- 15 cell voltages (mV)
+- state of charge, pack voltage, pack current (sign and scale still being verified)
+- every cell voltage (mV); the number of cells (15 or 16) is taken from the data
 - highest cell, lowest cell, cell spread, number of the highest cell
 - raw status flags (diagnostic, hex; meaning not decoded yet)
 - 3 temperatures (**experimental**, disabled by default; meaning not confirmed)
@@ -173,13 +174,13 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
 
 ## Known limitations
 
-- The obfuscation key was derived from one installation. The
-  *Decoder self-check* sensor should be close to 100 %. If it is low, the
-  values are probably wrong for your battery; please open an issue with an
-  anonymized capture.
-- Cell 1 and the temperatures are less certain than the other values.
-- Pack current, pack voltage, alarms and SoH are not decoded yet.
-- The frame checksum is not verified (algorithm unknown).
+- Every frame is checked with its CRC; invalid frames are dropped and
+  counted. The *Decoder self-check* sensor should read 100 %. If it is lower,
+  the payload obfuscation of your firmware probably differs; please open an
+  issue with an anonymized capture.
+- Pack voltage was checked against the inverter. The sign and scale of the
+  pack current, and the temperatures, are not confirmed yet.
+- Alarms, SoH, cycle count and daily energy totals are not decoded yet.
 - Only one WiFi module per listener. Use a second port for a second battery
   system.
 
@@ -203,6 +204,14 @@ pytest -q
 `custom_components/uhome_bms/protocol.py` has no Home Assistant imports and
 can be used on its own. See [CLAUDE.md](CLAUDE.md) for the protocol notes and
 open questions.
+
+## Credits
+
+The CRC algorithm, the keystream generator and several field descriptions
+come from the write-up *Decoding the Uhome 5 kWh battery protocol for Home
+Assistant* on [localnodes.net](https://www.localnodes.net/blog/uhome-battery-protocol.html)
+(ESP-based variant). They were verified against captures of the
+USR-WIFI232 variant.
 
 ## License
 

@@ -104,6 +104,12 @@ async def test_stream_to_entities_and_capture(
     assert int(float(spread.state)) > 100
     cell10 = hass.states.get(entities[f"{entry.entry_id}_{serial_01}_cell_10"])
     assert 3400 < float(cell10.state) < 3500
+    voltage = hass.states.get(entities[f"{entry.entry_id}_{serial_01}_voltage"])
+    assert float(voltage.state) == pytest.approx(50.2, abs=0.15)
+    assert f"{entry.entry_id}_{serial_01}_cell_15" in entities
+    assert f"{entry.entry_id}_{serial_01}_cell_16" not in entities
+    assert hub.stats.invalid_frames == 0
+    assert hub.stats.key_ratio == 1.0
     soc = hass.states.get(entities[f"{entry.entry_id}_system_soc"])
     assert soc.state == "56"
     location = hass.states.get(entities[f"{entry.entry_id}_system_cell_max_location"])

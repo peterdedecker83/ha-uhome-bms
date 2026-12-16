@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
+    UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfTemperature,
 )
@@ -23,7 +24,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import UhomeBmsConfigEntry, protocol
-from .const import signal_new_pack
+from .const import signal_new_cells, signal_new_pack
 from .entity import (
     UhomeBmsEntity,
     UhomeBmsPackEntity,
@@ -35,6 +36,14 @@ from .hub import UhomeBmsHub
 PARALLEL_UPDATES = 0
 
 
+_MV = {
+    "device_class": SensorDeviceClass.VOLTAGE,
+    "native_unit_of_measurement": UnitOfElectricPotential.MILLIVOLT,
+    "state_class": SensorStateClass.MEASUREMENT,
+    "suggested_display_precision": 0,
+}
+
+
 @dataclass(frozen=True, kw_only=True)
 class PackSensorDescription(SensorEntityDescription):
     """Pack sensor with a value function."""
@@ -43,19 +52,23 @@ class PackSensorDescription(SensorEntityDescription):
 
 
 def _cell_fn(index: int) -> Callable[[protocol.PackState], Any]:
-    return lambda pack: pack.cells_mv[index]
+    return lambda pack: pack.cells_mv[index] if index < pack.cell_count else None
+
+
+def cell_description(index: int) -> PackSensorDescription:
+    """Description for cell ``index`` (0-based)."""
+    return PackSensorDescription(
+        key=f"cell_{index + 1}",
+        translation_key="cell_voltage",
+        translation_placeholders={"cell": str(index + 1)},
+        value_fn=_cell_fn(index),
+        **_MV,
+    )
 
 
 def _temp_fn(index: int) -> Callable[[protocol.PackState], Any]:
     return lambda pack: pack.temperatures[index] if pack.temperatures else None
 
-
-_MV = {
-    "device_class": SensorDeviceClass.VOLTAGE,
-    "native_unit_of_measurement": UnitOfElectricPotential.MILLIVOLT,
-    "state_class": SensorStateClass.MEASUREMENT,
-    "suggested_display_precision": 0,
-}
 
 PACK_SENSORS: tuple[PackSensorDescription, ...] = (
     PackSensorDescription(
@@ -65,6 +78,24 @@ PACK_SENSORS: tuple[PackSensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda pack: pack.soc,
+    ),
+    PackSensorDescription(
+        key="voltage",
+        translation_key="pack_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda pack: pack.summary.voltage if pack.summary else None,
+    ),
+    PackSensorDescription(
+        key="current",
+        translation_key="pack_current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda pack: pack.summary.current if pack.summary else None,
     ),
     PackSensorDescription(
         key="cell_max", translation_key="cell_max", value_fn=lambda p: p.cell_max_mv, **_MV
@@ -82,16 +113,6 @@ PACK_SENSORS: tuple[PackSensorDescription, ...] = (
         key="cell_max_index",
         translation_key="cell_max_index",
         value_fn=lambda p: p.cell_max_index,
-    ),
-    *(
-        PackSensorDescription(
-            key=f"cell_{i + 1}",
-            translation_key="cell_voltage",
-            translation_placeholders={"cell": str(i + 1)},
-            value_fn=_cell_fn(i),
-            **_MV,
-        )
-        for i in range(protocol.NUM_CELLS)
     ),
     PackSensorDescription(
         key="status_raw",
@@ -199,6 +220,14 @@ SYSTEM_SENSORS: tuple[SystemSensorDescription, ...] = (
         value_fn=lambda hub: hub.stats.frames,
     ),
     SystemSensorDescription(
+        key="invalid_frames",
+        translation_key="invalid_frames",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        needs_fresh=False,
+        value_fn=lambda hub: hub.stats.invalid_frames,
+    ),
+    SystemSensorDescription(
         key="decoder_check",
         translation_key="decoder_check",
         native_unit_of_measurement=PERCENTAGE,
@@ -231,10 +260,31 @@ async def async_setup_entry(
         added.add((address, pack.serial))
         async_add_entities(UhomeBmsPackSensor(hub, address, d) for d in PACK_SENSORS)
 
+    cells_added: dict[tuple[int, str], int] = {}
+
+    @callback
+    def _add_cells(address: int) -> None:
+        pack = hub.packs.get(address)
+        if pack is None:
+            return
+        key = (address, pack.serial)
+        have = cells_added.get(key, 0)
+        if pack.cell_count <= have:
+            return
+        cells_added[key] = pack.cell_count
+        async_add_entities(
+            UhomeBmsPackSensor(hub, address, cell_description(i))
+            for i in range(have, pack.cell_count)
+        )
+
     for address in list(hub.packs):
         _add_pack(address)
+        _add_cells(address)
     entry.async_on_unload(
         async_dispatcher_connect(hass, signal_new_pack(entry.entry_id), _add_pack)
+    )
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, signal_new_cells(entry.entry_id), _add_cells)
     )
 
 

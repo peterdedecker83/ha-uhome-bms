@@ -47,6 +47,9 @@
       },
       "status_raw": {
         "default": "mdi:flag"
+      },
+      "invalid_frames": {
+        "default": "mdi:alert-circle-outline"
       }
     },
     "switch": {
