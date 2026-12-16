@@ -103,6 +103,15 @@
       },
       "invalid_frames": {
         "name": "Invalid frames"
+      },
+      "pack_power": {
+        "name": "Power"
+      },
+      "bms_version": {
+        "name": "BMS version"
+      },
+      "product_version": {
+        "name": "Product version"
       }
     },
     "switch": {

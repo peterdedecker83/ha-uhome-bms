@@ -49,6 +49,7 @@ async def async_get_config_entry_diagnostics(
                 "temperatures_experimental": pack.temperatures,
                 "summary": asdict(pack.summary) if pack.summary else None,
                 "status_hex": pack.status_raw.hex() if pack.status_raw else None,
+                "versions": {f"{cmd:04x}": text for cmd, text in pack.versions.items()},
             }
             for address, pack in hub.packs.items()
         },

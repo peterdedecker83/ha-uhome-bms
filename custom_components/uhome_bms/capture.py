@@ -3,6 +3,7 @@
 All file I/O happens in one dedicated thread so the Home Assistant event
 loop is never blocked. Each line in a ``capture-YYYY-MM-DD.jsonl.gz`` file is
 a JSON object ``{"t": "<ISO timestamp>", "peer": "<ip>", "hex": "<bytes>"}``
+(the file is a series of complete gzip members, one per minute)
 holding one chunk exactly as received from the TCP socket (before framing,
 unescaping or decoding), so captures can be re-decoded later with a better
 decoder (see ``tools/decode_capture.py``).
@@ -17,10 +18,12 @@ import logging
 from pathlib import Path
 import queue
 import threading
+import time
 
 _LOGGER = logging.getLogger(__name__)
 
 _STOP = object()
+FLUSH_SECONDS = 60
 
 
 class RawCaptureWriter:
@@ -75,38 +78,45 @@ class RawCaptureWriter:
             _LOGGER.error("Cannot create capture directory %s: %s", self.directory, err)
             return
         self._cleanup()
-        current_day: str | None = None
-        handle: gzip.GzipFile | None = None
-        try:
-            while True:
-                item = self._queue.get()
-                if item is _STOP:
-                    break
+        # Lines are collected per day and written as one *complete* gzip
+        # member at least every FLUSH_SECONDS. A member is never left open,
+        # so a file stays readable even if Home Assistant is killed; at most
+        # the last FLUSH_SECONDS of data are lost.
+        batch: dict[str, list[bytes]] = {}
+        deadline = time.monotonic() + FLUSH_SECONDS
+        stop = False
+        while not stop:
+            try:
+                item = self._queue.get(timeout=max(deadline - time.monotonic(), 0.1))
+            except queue.Empty:
+                item = None
+            if item is _STOP:
+                stop = True
+            elif item is not None:
                 when, peer, data = item  # type: ignore[misc]
-                day = when.strftime("%Y-%m-%d")
-                if day != current_day:
-                    if handle is not None:
-                        handle.close()
-                    current_day = day
-                    # Append mode creates a multi-member gzip file, which
-                    # gzip readers handle transparently.
-                    handle = gzip.open(  # noqa: SIM115
-                        self.directory / f"capture-{day}.jsonl.gz", "ab"
-                    )
-                    self._cleanup()
-                line = json.dumps(
-                    {"t": when.isoformat(), "peer": peer, "hex": data.hex()}
-                )
-                assert handle is not None
-                handle.write(line.encode() + b"\n")
-                self.written_chunks += 1
-                if self._queue.empty():
-                    handle.flush()
-        except OSError as err:
-            _LOGGER.error("Raw capture stopped after write error: %s", err)
-        finally:
-            if handle is not None:
-                handle.close()
+                line = json.dumps({"t": when.isoformat(), "peer": peer, "hex": data.hex()})
+                batch.setdefault(when.strftime("%Y-%m-%d"), []).append(line.encode() + b"\n")
+            if stop or time.monotonic() >= deadline:
+                if not self._write(batch):
+                    return
+                batch = {}
+                deadline = time.monotonic() + FLUSH_SECONDS
+
+    def _write(self, batch: dict[str, list[bytes]]) -> bool:
+        """Append each day's lines as one complete gzip member."""
+        for day, lines in batch.items():
+            path = self.directory / f"capture-{day}.jsonl.gz"
+            try:
+                new_day = not path.exists()
+                with gzip.open(path, "ab") as handle:
+                    handle.write(b"".join(lines))
+            except OSError as err:
+                _LOGGER.error("Raw capture stopped after write error: %s", err)
+                return False
+            self.written_chunks += len(lines)
+            if new_day:
+                self._cleanup()
+        return True
 
     def _cleanup(self) -> None:
         """Delete capture files older than the retention period."""

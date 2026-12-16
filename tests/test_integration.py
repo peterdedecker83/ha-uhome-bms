@@ -112,7 +112,8 @@ async def test_stream_to_entities_and_capture(
     assert hub.stats.invalid_frames == 0
     assert hub.stats.key_ratio == 1.0
     soc = hass.states.get(entities[f"{entry.entry_id}_system_soc"])
-    assert soc.state == "56"
+    assert soc.state == "56.8"
+    assert hass.states.get(entities[f"{entry.entry_id}_{serial_01}_soc"]).state == "56.0"
     location = hass.states.get(entities[f"{entry.entry_id}_system_cell_max_location"])
     assert location.state == "pack #2, cell 10"
     connected = hass.states.get(entities[f"{entry.entry_id}_stream_connected"])
@@ -195,18 +196,22 @@ async def test_single_odd_frame_creates_no_ghost_pack(hass: HomeAssistant) -> No
     _reader, writer = await asyncio.open_connection("127.0.0.1", port)
     data = FIXTURE.read_bytes()
     half = data.index(b"\x7e", len(data) // 2) + 1
-    writer.write(data[:half] + _ghost_frame() + data[half:])
+    corrupted = '1415B12S\r"\r#\r!\r%184'
+    odd = _ghost_frame() * 5 + _ghost_frame(corrupted) * 3
+    writer.write(data[:half] + odd + data[half:])
     await writer.drain()
     hub = entry.runtime_data
     for _ in range(50):
         await asyncio.sleep(0.05)
         await hass.async_block_till_done()
-        if hub.stats.frames >= 239:
+        if hub.stats.frames >= 238 + 8:
             break
     assert len(hub.packs) == 4
     assert all(not p.serial.startswith("GHOST") for p in hub.packs.values())
     assert hub.stats.ignored_frames >= 1
-    assert "GHOS***********0XYZ" in hub.stats.unexpected_serials
+    assert hub.known_serials  # master list seen before the odd frames
+    assert hub.stats.unexpected_serials["GHOS***********0XYZ"] == 5
+    assert hub.stats.unexpected_serials["1415***********%184"] == 3
 
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     assert len(devices) == 5  # system + 4 packs

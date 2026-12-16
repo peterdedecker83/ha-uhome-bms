@@ -32,12 +32,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import lru_cache
+import re
 import struct
 
 FRAME_START = 0x5E
 FRAME_END = 0x7E
 
 CLASS_TELEMETRY = 0x10
+CLASS_INFO = 0x30
+CMD_LINK_TEST = 0x5001
+CMD_BMS_VERSION = 0x3024  # e.g. "AB_16CELLS_2.1"
+CMD_PRODUCT_VERSION = 0x3025  # e.g. "AIO_5.8_V157D_23042702"
 
 TYPE_SUMMARY = 0x00
 TYPE_STATUS = 0x01
@@ -219,8 +224,8 @@ class Summary:
     """Command 0x1000. On the master this is the system aggregate."""
 
     voltage: float  # V, 0.1 V resolution
-    current: float  # A, (raw - 32767) / 10, sign not yet confirmed
-    soc: int
+    current: float  # A, positive = charging (the BMS itself uses the opposite sign)
+    soc: float  # %, master: 0.1 % resolution, slaves: 1 %
     max_cell_mv: int | None
     min_cell_mv: int | None
     max_cell_index: int
@@ -229,16 +234,26 @@ class Summary:
     min_cell_pack: int
 
 
-def decode_summary(plain: bytes) -> Summary | None:
-    """Decode a summary payload (30 bytes on our firmware)."""
+    @property
+    def power(self) -> float:
+        """W, positive = charging."""
+        return round(self.voltage * self.current, 1)
+
+
+def decode_summary(plain: bytes, master: bool = False) -> Summary | None:
+    """Decode a summary payload (30 bytes on our firmware).
+
+    The master reports SoC as u16 in 0.1 % at [4:6] (e.g. 0x0283 = 64.3 %),
+    the slaves as one byte in whole percent at [5] ([4] is 0).
+    """
     if len(plain) < 16:
         return None
-    raw_v, raw_i = struct.unpack(">HH", plain[0:4])
+    raw_v, raw_i, raw_soc = struct.unpack(">HHH", plain[0:6])
     vmax, vmin = struct.unpack(">HH", plain[7:11])
     return Summary(
         voltage=raw_v / 10,
-        current=round((raw_i - 32767) / 10, 1),
-        soc=plain[5],
+        current=round((32767 - raw_i) / 10, 1),
+        soc=raw_soc / 10 if master else float(plain[5]),
         max_cell_mv=_valid_mv(vmax),
         min_cell_mv=_valid_mv(vmin),
         max_cell_index=plain[11],
@@ -254,6 +269,11 @@ def decode_cells(plain: bytes) -> list[int | None] | None:
     if count == 0 or count > MAX_CELLS or len(plain) % 2:
         return None
     return [_valid_mv(struct.unpack(">H", plain[i : i + 2])[0]) for i in range(0, count * 2, 2)]
+
+
+def decode_text(plain: bytes) -> str:
+    """NUL-padded ASCII text (version frames 0x3024 / 0x3025)."""
+    return plain.split(b"\x00", 1)[0].decode("ascii", errors="replace")
 
 
 def decode_temperatures(plain: bytes) -> list[int] | None:
@@ -274,9 +294,18 @@ def decode_serials(plain: bytes) -> list[str]:
     return serials
 
 
+_SERIAL_RE = re.compile(r"[0-9A-Z]{19}")
+
+
+def valid_serial(serial: str) -> bool:
+    """True if the header serial looks like a real pack serial."""
+    return _SERIAL_RE.fullmatch(serial) is not None
+
+
 def mask_serial(serial: str) -> str:
-    """Serial with the middle hidden, for logs and diagnostics."""
-    return serial[:4] + "*" * max(len(serial) - 8, 0) + serial[-4:]
+    """Serial with the middle hidden (and non-printables as ?), for logs."""
+    safe = "".join(c if c.isprintable() else "?" for c in serial)
+    return safe[:4] + "*" * max(len(safe) - 8, 0) + safe[-4:]
 
 
 def serial_match_ratio(frame: Frame) -> float | None:
@@ -299,11 +328,12 @@ class PackState:
 
     address: int
     serial: str
-    soc: int | None = None
+    soc: float | None = None
     cells_mv: list[int | None] = field(default_factory=list)
     temperatures: list[int] | None = None
     summary: Summary | None = None
     status_raw: bytes | None = None
+    versions: dict[int, str] = field(default_factory=dict)
 
     @property
     def is_master(self) -> bool:
@@ -345,15 +375,20 @@ class PackState:
 
 def apply_frame(packs: dict[int, PackState], frame: Frame) -> PackState | None:
     """Update the pack table with one frame. Returns the updated pack."""
-    if frame.msg_class != CLASS_TELEMETRY:
+    if frame.msg_class not in (CLASS_TELEMETRY, CLASS_INFO):
         return None
     pack = packs.get(frame.address)
     if pack is None or pack.serial != frame.serial:
         pack = PackState(address=frame.address, serial=frame.serial)
         packs[frame.address] = pack
     plain = frame.plain
+    if frame.msg_class == CLASS_INFO:
+        if frame.command not in (CMD_BMS_VERSION, CMD_PRODUCT_VERSION):
+            return None
+        pack.versions[frame.command] = decode_text(plain)
+        return pack
     if frame.msg_type == TYPE_SUMMARY:
-        summary = decode_summary(plain)
+        summary = decode_summary(plain, master=frame.address == MASTER_ADDRESS)
         if summary is not None:
             pack.summary = summary
             pack.soc = summary.soc

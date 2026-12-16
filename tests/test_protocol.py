@@ -79,7 +79,7 @@ def test_parser_handles_split_chunks() -> None:
 def test_four_packs_decoded(packs: dict) -> None:
     assert sorted(packs) == [0x01, 0x02, 0x03, 0xA0]
     for pack in packs.values():
-        assert pack.soc == 56
+        assert pack.soc == (56.8 if pack.is_master else 56)
         assert pack.cell_count == 15
         assert all(c is not None for c in pack.cells_mv)
         assert all(3200 < c < 3500 for c in pack.cells_mv)
@@ -161,3 +161,39 @@ def test_master_serial_list() -> None:
 
 def test_mask_serial() -> None:
     assert protocol.mask_serial("TESTPACK0000000ABCD") == "TEST***********ABCD"
+
+
+def test_master_soc_has_tenths() -> None:
+    plain = bytes.fromhex("01f6" "7fff" "0283" "00" "0d16" "0d10" "0a010101" + "00" * 14)
+    assert protocol.decode_summary(plain, master=True).soc == 64.3
+    slave = bytes.fromhex("01f6" "7fff" "0040" "00" "0d16" "0d10" "0a010101" + "00" * 14)
+    assert protocol.decode_summary(slave).soc == 64
+
+
+def test_current_positive_when_charging() -> None:
+    # The BMS reports charging below 32767 (e.g. -3.5 A while the voltage rises).
+    plain = bytes.fromhex("01fb" "7fdc" "0040" "00" "0d16" "0d10" "0a010101" + "00" * 14)
+    summary = protocol.decode_summary(plain)
+    assert summary.current == 3.5
+    assert summary.power == pytest.approx(50.7 * 3.5, abs=0.1)
+
+
+def test_serial_validation() -> None:
+    assert protocol.valid_serial("1416627SLDOPGA12190")
+    # Seen live: CRC-valid frame whose serial field held other data.
+    assert not protocol.valid_serial('1415B12S\r"\r#\r!\r%184')
+    assert protocol.mask_serial('1415B12S\r"\r#\r!\r%184') == "1415***********%184"
+
+
+def test_version_frames() -> None:
+    text = b"AIO_5.8_V157D_23042702" + b"\x00" * 10
+    frame = protocol.Frame(
+        command=protocol.CMD_PRODUCT_VERSION, serial="TESTPACK0000000MAST",
+        address=protocol.MASTER_ADDRESS, sequence=1, seed=0x291E5717,
+        payload=protocol.xor_payload(text, 0x291E5717),
+    )
+    packs: dict = {}
+    protocol.apply_frame(packs, frame)
+    assert packs[protocol.MASTER_ADDRESS].versions == {
+        protocol.CMD_PRODUCT_VERSION: "AIO_5.8_V157D_23042702"
+    }

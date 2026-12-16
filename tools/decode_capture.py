@@ -13,11 +13,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import gzip
 import importlib.util
 import json
 from pathlib import Path
 import sys
+import zlib
 
 _PROTO = Path(__file__).resolve().parents[1] / "custom_components" / "uhome_bms" / "protocol.py"
 _spec = importlib.util.spec_from_file_location("uhome_protocol", _PROTO)
@@ -26,13 +26,45 @@ sys.modules["uhome_protocol"] = protocol
 _spec.loader.exec_module(protocol)  # type: ignore[union-attr]
 
 
+def _gunzip_tolerant(data: bytes) -> bytes:
+    """Decompress a multi-member gzip file, salvaging unterminated members.
+
+    Capture files written by integration versions before 0.3.0 could contain
+    an unfinished gzip member after a Home Assistant restart.
+    """
+    out = bytearray()
+    pos = 0
+    while True:
+        start = data.find(b"\x1f\x8b\x08", pos)
+        if start < 0:
+            break
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        i = start
+        try:
+            # Small steps: an unterminated member raises once it reaches the
+            # next member's header, and only the current step is lost.
+            while i < len(data) and not dec.eof:
+                out += dec.decompress(data[i : i + 512])
+                i += 512
+        except zlib.error:
+            pass
+        if dec.eof:
+            pos = i - len(dec.unused_data)
+        else:
+            pos = start + 3
+            out += b"\n"  # cut a possibly partial last line
+    return bytes(out)
+
+
 def chunks(path: Path):
     """Yield (timestamp or None, bytes) chunks from any supported file."""
     if path.name.endswith(".jsonl.gz"):
-        with gzip.open(path, "rt") as fh:
-            for line in fh:
+        for line in _gunzip_tolerant(path.read_bytes()).splitlines():
+            try:
                 rec = json.loads(line)
-                yield rec["t"], bytes.fromhex(rec["hex"])
+            except ValueError:
+                continue
+            yield rec["t"], bytes.fromhex(rec["hex"])
         return
     data = path.read_bytes()
     if data[:1] == b"\x5e":

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 from pathlib import Path
+import time
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -34,6 +35,7 @@ from .const import (
     KEY_OK_RATIO,
     MAX_CAPTURE_HOURS,
     PACK_ACCEPT_FRAMES,
+    PACK_ACCEPT_WINDOW,
     SHARE_CAPTURE_DIR,
     STALE_AFTER_SECONDS,
     signal_new_cells,
@@ -76,7 +78,7 @@ class UhomeBmsHub:
         # Serials listed by the master (0x1032) and frame counts of packs that
         # are not accepted yet, keyed by (address, serial).
         self.known_serials: set[str] = set()
-        self._candidates: dict[tuple[int, str], int] = {}
+        self._candidates: dict[tuple[int, str], tuple[int, float]] = {}
         self.stats = HubStats()
         self.active_peers: set[str] = set()
         self._server: asyncio.Server | None = None
@@ -184,7 +186,9 @@ class UhomeBmsHub:
                         ratio * 100,
                     )
         if frame.msg_type == protocol.TYPE_SERIALS and frame.address == protocol.MASTER_ADDRESS:
-            self.known_serials.update(protocol.decode_serials(frame.plain))
+            listed = protocol.decode_serials(frame.plain)
+            if listed and all(protocol.valid_serial(x) for x in listed):
+                self.known_serials = set(listed)
         if not self._accept_pack(frame):
             return
         known = self.packs.get(frame.address)
@@ -204,40 +208,55 @@ class UhomeBmsHub:
     def _accept_pack(self, frame: protocol.Frame) -> bool:
         """Only let frames through for packs that are known to be real.
 
-        A pack is accepted when the master listed its serial, or after
-        PACK_ACCEPT_FRAMES valid frames with the same address and serial.
-        A single odd frame therefore never creates a (ghost) device.
+        - The serial must look like a serial (19 x [0-9A-Z]). The BMS
+          occasionally sends a CRC-valid frame whose serial field is
+          overwritten with other data; those frames are dropped entirely.
+        - Once the master has listed the pack serials (0x1032), only those
+          serials are accepted.
+        - Before that, a pack is accepted after PACK_ACCEPT_FRAMES frames
+          with the same address and serial within PACK_ACCEPT_WINDOW s.
         """
-        if frame.msg_class != protocol.CLASS_TELEMETRY:
+        if frame.command == protocol.CMD_LINK_TEST:
             return True
+        if not protocol.valid_serial(frame.serial):
+            self._ignore(frame, "malformed serial")
+            return False
         current = self.packs.get(frame.address)
         if current is not None and current.serial == frame.serial:
             return True
-        if frame.serial in self.known_serials:
-            self._candidates.pop((frame.address, frame.serial), None)
-            return True
+        if self.known_serials:
+            if frame.serial in self.known_serials:
+                return True
+            self._ignore(frame, "serial not listed by the master")
+            return False
         key = (frame.address, frame.serial)
-        count = self._candidates.get(key, 0) + 1
+        now = time.monotonic()
+        count, first = self._candidates.get(key, (0, now))
+        if now - first > PACK_ACCEPT_WINDOW:
+            count, first = 0, now
+        count += 1
         if count >= PACK_ACCEPT_FRAMES:
             self._candidates.pop(key, None)
             return True
-        self._candidates[key] = count
         if len(self._candidates) > 64:  # bound memory on garbage input
             self._candidates.clear()
+        self._candidates[key] = (count, first)
+        self.stats.ignored_frames += 1
+        return False
+
+    @callback
+    def _ignore(self, frame: protocol.Frame, reason: str) -> None:
         self.stats.ignored_frames += 1
         masked = protocol.mask_serial(frame.serial)
-        if current is not None:
-            seen = self.stats.unexpected_serials.get(masked, 0)
-            self.stats.unexpected_serials[masked] = seen + 1
-            if not seen:
-                _LOGGER.warning(
-                    "Ignoring frame with unexpected serial %s on pack address %02X "
-                    "(known serial %s)",
-                    masked,
-                    frame.address,
-                    protocol.mask_serial(current.serial),
-                )
-        return False
+        seen = self.stats.unexpected_serials.get(masked, 0)
+        self.stats.unexpected_serials[masked] = seen + 1
+        if not seen:
+            _LOGGER.warning(
+                "Ignoring frame on pack address %02X with serial %s (%s)",
+                frame.address,
+                masked,
+                reason,
+            )
 
     @callback
     def _notify(self) -> None:
@@ -329,6 +348,13 @@ class UhomeBmsHub:
         await self._store.async_save({"capture_until": None})
         _LOGGER.info("Raw capture stopped")
         self._notify()
+
+    async def async_flush_capture(self) -> None:
+        """Write pending capture data (Home Assistant is stopping).
+
+        The capture end time stays stored, so it resumes after the restart.
+        """
+        await self._async_stop_writer()
 
     async def _async_stop_writer(self) -> None:
         if self._capture is not None:
