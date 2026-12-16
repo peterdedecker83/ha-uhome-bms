@@ -146,3 +146,18 @@ def test_garbage_is_ignored() -> None:
     parser = protocol.FrameParser()
     assert parser.feed(b"\x00\x01\x02\x5e\x10\x00\x7e garbage") == []
     assert parser.bad_frames == 1
+
+
+def test_master_serial_list() -> None:
+    frames = protocol.FrameParser().feed(FIXTURE.read_bytes())
+    master = next(
+        f for f in frames
+        if f.msg_type == protocol.TYPE_SERIALS and f.address == protocol.MASTER_ADDRESS
+    )
+    serials = protocol.decode_serials(master.plain)
+    assert len(serials) == 4
+    assert {f.serial for f in frames} == set(serials)
+
+
+def test_mask_serial() -> None:
+    assert protocol.mask_serial("TESTPACK0000000ABCD") == "TEST***********ABCD"

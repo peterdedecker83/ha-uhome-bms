@@ -191,6 +191,7 @@ python3 tools/decode_capture.py capture-2026-12-16.jsonl.gz --frames   # every f
 | *Stream connected* stays off | Firewall from the module's VLAN to Home Assistant, Socket B server address and port, module IP filter in the integration. |
 | Connection is rejected (warning in the log) | The source IP filter does not match the module's IP. |
 | Values look wrong | *Decoder self-check* sensor, then open an issue with an anonymized capture. |
+| A pack device appears twice, one copy with only 11 entities | A ghost pack from an odd frame (fixed in 0.2.1: a pack is only accepted when the master lists its serial or after 3 valid frames). Open the stale device and choose **Delete**; packs that are still sending data cannot be deleted. |
 | Setup fails: cannot listen on port | Another integration or add-on already uses the port; pick another port on both sides. |
 
 ## Development

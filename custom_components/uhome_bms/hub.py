@@ -33,6 +33,7 @@ from .const import (
     DOMAIN,
     KEY_OK_RATIO,
     MAX_CAPTURE_HOURS,
+    PACK_ACCEPT_FRAMES,
     SHARE_CAPTURE_DIR,
     STALE_AFTER_SECONDS,
     signal_new_cells,
@@ -57,6 +58,8 @@ class HubStats:
     key_ratio: float | None = None
     key_warned: bool = False
     frame_types: dict[str, int] = field(default_factory=dict)
+    ignored_frames: int = 0
+    unexpected_serials: dict[str, int] = field(default_factory=dict)
 
 
 class UhomeBmsHub:
@@ -70,6 +73,10 @@ class UhomeBmsHub:
         self.source_ip: str | None = data.get(CONF_SOURCE_IP) or None
         self.options = options
         self.packs: dict[int, protocol.PackState] = {}
+        # Serials listed by the master (0x1032) and frame counts of packs that
+        # are not accepted yet, keyed by (address, serial).
+        self.known_serials: set[str] = set()
+        self._candidates: dict[tuple[int, str], int] = {}
         self.stats = HubStats()
         self.active_peers: set[str] = set()
         self._server: asyncio.Server | None = None
@@ -176,6 +183,10 @@ class UhomeBmsHub:
                         "anonymized raw capture",
                         ratio * 100,
                     )
+        if frame.msg_type == protocol.TYPE_SERIALS and frame.address == protocol.MASTER_ADDRESS:
+            self.known_serials.update(protocol.decode_serials(frame.plain))
+        if not self._accept_pack(frame):
+            return
         known = self.packs.get(frame.address)
         is_new = known is None or known.serial != frame.serial
         cells_before = 0 if is_new or known is None else known.cell_count
@@ -188,6 +199,45 @@ class UhomeBmsHub:
             async_dispatcher_send(self.hass, signal_new_cells(self.entry_id), pack.address)
         self._schedule_stale()
         self._notify()
+
+    @callback
+    def _accept_pack(self, frame: protocol.Frame) -> bool:
+        """Only let frames through for packs that are known to be real.
+
+        A pack is accepted when the master listed its serial, or after
+        PACK_ACCEPT_FRAMES valid frames with the same address and serial.
+        A single odd frame therefore never creates a (ghost) device.
+        """
+        if frame.msg_class != protocol.CLASS_TELEMETRY:
+            return True
+        current = self.packs.get(frame.address)
+        if current is not None and current.serial == frame.serial:
+            return True
+        if frame.serial in self.known_serials:
+            self._candidates.pop((frame.address, frame.serial), None)
+            return True
+        key = (frame.address, frame.serial)
+        count = self._candidates.get(key, 0) + 1
+        if count >= PACK_ACCEPT_FRAMES:
+            self._candidates.pop(key, None)
+            return True
+        self._candidates[key] = count
+        if len(self._candidates) > 64:  # bound memory on garbage input
+            self._candidates.clear()
+        self.stats.ignored_frames += 1
+        masked = protocol.mask_serial(frame.serial)
+        if current is not None:
+            seen = self.stats.unexpected_serials.get(masked, 0)
+            self.stats.unexpected_serials[masked] = seen + 1
+            if not seen:
+                _LOGGER.warning(
+                    "Ignoring frame with unexpected serial %s on pack address %02X "
+                    "(known serial %s)",
+                    masked,
+                    frame.address,
+                    protocol.mask_serial(current.serial),
+                )
+        return False
 
     @callback
     def _notify(self) -> None:

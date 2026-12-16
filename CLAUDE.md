@@ -23,7 +23,7 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
 | Path | Purpose |
 |---|---|
 | `custom_components/uhome_bms/protocol.py` | Framing, unescape, CRC-16/ARC, seeded keystream, decoders, `PackState` |
-| `hub.py` | asyncio TCP server (read-only), state, stale timer, capture control, `Store` for capture end time |
+| `hub.py` | asyncio TCP server (read-only), state, stale timer, capture control, `Store` for capture end time, ghost-pack filter (`_accept_pack`: serial listed by master 0x1032 or 3 valid frames) |
 | `capture.py` | Thread that writes daily `capture-YYYY-MM-DD.jsonl.gz`, retention cleanup |
 | `sensor.py` / `binary_sensor.py` / `switch.py` | Entities; pack devices are added on first frame (dispatcher `signal_new_pack`) |
 | `config_flow.py` | Port, optional source IP, disclaimer checkbox; options = capture dir/retention/default hours |
@@ -77,6 +77,10 @@ produced a fake "+256 mV on cell 6" and a few serial-character mismatches,
 which were patched with a key correction. All of that is gone in v0.2.0.
 
 ## Open work (good next tasks)
+
+0. Find out where the ghost "pack 03" (seen live on 16-12, 0.2.0) came from:
+   the diagnostics now list `unexpected_serials` (masked) and the log warns once
+   per unexpected serial.
 
 1. Confirm pack current sign/scale during charge and discharge (compare with
    `sensor.sofar_battery_power` / voltage at the same moment), then decode

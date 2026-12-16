@@ -7,11 +7,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from . import UhomeBmsConfigEntry
-
-
-def _mask(serial: str) -> str:
-    return serial[:4] + "*" * max(len(serial) - 8, 0) + serial[-4:]
+from . import UhomeBmsConfigEntry, protocol
 
 
 async def async_get_config_entry_diagnostics(
@@ -30,6 +26,11 @@ async def async_get_config_entry_diagnostics(
             "bytes_received": stats.bytes_received,
             "frames": stats.frames,
             "invalid_frames": stats.invalid_frames,
+            "ignored_frames": stats.ignored_frames,
+            "unexpected_serials": stats.unexpected_serials,
+            "serials_listed_by_master": sorted(
+                protocol.mask_serial(s) for s in hub.known_serials
+            ),
             "last_frame": stats.last_frame.isoformat() if stats.last_frame else None,
             "decoder_check_ratio": stats.key_ratio,
             "frame_types": stats.frame_types,
@@ -41,7 +42,7 @@ async def async_get_config_entry_diagnostics(
         },
         "packs": {
             f"{address:02X}": {
-                "serial": _mask(pack.serial),
+                "serial": protocol.mask_serial(pack.serial),
                 "soc": pack.soc,
                 "cell_count": pack.cell_count,
                 "cells_mv": pack.cells_mv,

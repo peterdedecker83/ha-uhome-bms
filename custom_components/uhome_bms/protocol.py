@@ -263,6 +263,22 @@ def decode_temperatures(plain: bytes) -> list[int] | None:
     return [b - 50 for b in plain]
 
 
+def decode_serials(plain: bytes) -> list[str]:
+    """Serials listed in a 0x1032 payload (count byte + 19-byte serials)."""
+    count = plain[0] if plain else 0
+    serials = []
+    for i in range(count):
+        chunk = plain[1 + i * SERIAL_LEN : 1 + (i + 1) * SERIAL_LEN]
+        if len(chunk) == SERIAL_LEN:
+            serials.append(chunk.decode("ascii", errors="replace"))
+    return serials
+
+
+def mask_serial(serial: str) -> str:
+    """Serial with the middle hidden, for logs and diagnostics."""
+    return serial[:4] + "*" * max(len(serial) - 8, 0) + serial[-4:]
+
+
 def serial_match_ratio(frame: Frame) -> float | None:
     """Decoder self-check on a 0x1032 frame of a slave pack.
 
