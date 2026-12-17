@@ -41,13 +41,16 @@ For the whole system (from the master pack's summary):
   (frames failing the checksum are dropped), decoder self-check
 - a **Raw capture** switch to log the raw stream to files for a few days
 
-For every pack (devices are created automatically when a pack is seen):
+For every pack (created automatically when a pack is seen; on Home Assistant
+2026.9 and newer each pack is a sub-device of the *Uhome BMS* device, on older
+versions a separate device linked to it):
 
 - pack voltage, current and power (positive = charging); the SoC on a slave
   pack is a copy of the system SoC, not the pack's own
 - every cell voltage (mV); the number of cells (15 or 16) is taken from the data
 - highest cell, lowest cell, cell spread, number of the highest cell
-- raw status flags (diagnostic, hex; meaning not decoded yet)
+- serial number and raw status flags (diagnostic; status in hex, meaning not
+  decoded yet)
 - 3 temperatures (**experimental**, disabled by default; meaning not confirmed)
 
 A large cell spread in one pack while the others are balanced (for example

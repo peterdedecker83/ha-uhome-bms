@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -43,8 +45,21 @@ def _system_device_id(hub: UhomeBmsHub) -> str | None:
     return None
 
 
-def pack_device_info(hub: UhomeBmsHub, pack: protocol.PackState) -> DeviceInfo:
-    """Device for one battery pack, linked to the system device."""
+# HA 2026.9+ has child devices: a lightweight part of a parent device. Packs
+# are registered as children of the system device there; an existing pack
+# device is converted in place (same device id, so entities and history stay).
+_SUPPORTS_CHILD_DEVICES = hasattr(dr, "ChildDeviceInfo")
+
+
+def pack_device_info(hub: UhomeBmsHub, pack: protocol.PackState) -> Any:
+    """Device for one battery pack: a child of the system device if possible."""
+    system_id = _system_device_id(hub) if _SUPPORTS_VIA_DEVICE_ID else None
+    if _SUPPORTS_CHILD_DEVICES and system_id is not None:
+        return dr.ChildDeviceInfo(
+            identifiers={(DOMAIN, f"{hub.entry_id}_{pack.serial}")},
+            name=f"Pack {pack_label(pack.address)}",
+            parent_device_id=system_id,
+        )
     info = DeviceInfo(
         identifiers={(DOMAIN, f"{hub.entry_id}_{pack.serial}")},
         name=f"Uhome BMS pack {pack_label(pack.address)}",
@@ -53,7 +68,7 @@ def pack_device_info(hub: UhomeBmsHub, pack: protocol.PackState) -> DeviceInfo:
         serial_number=pack.serial,
     )
     if _SUPPORTS_VIA_DEVICE_ID:
-        if (system_id := _system_device_id(hub)) is not None:
+        if system_id is not None:
             info["via_device_id"] = system_id  # type: ignore[typeddict-unknown-key]
     else:
         info["via_device"] = (DOMAIN, f"{hub.entry_id}_system")

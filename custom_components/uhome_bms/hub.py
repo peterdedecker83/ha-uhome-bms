@@ -261,7 +261,11 @@ class UhomeBmsHub:
         registry = dr.async_get(self.hass)
         prefix = f"{self.entry_id}_"
         removed = 0
-        for device in dr.async_entries_for_config_entry(registry, self.entry_id):
+        devices = list(dr.async_entries_for_config_entry(registry, self.entry_id))
+        # Packs are child devices on HA 2026.9+.
+        if (children := getattr(dr, "async_child_entries_for_config_entry", None)) is not None:
+            devices += children(registry, self.entry_id)
+        for device in devices:
             serials = [
                 ident[len(prefix):]
                 for domain, ident in device.identifiers
@@ -274,7 +278,7 @@ class UhomeBmsHub:
                 bool(self.known_serials) and serial not in self.known_serials
             )
             if stale:
-                registry.async_update_device(device.id, remove_config_entry_id=self.entry_id)
+                registry.async_remove_device(device.id)
                 removed += 1
                 _LOGGER.info(
                     "Removed stale pack device %s (serial %s)",

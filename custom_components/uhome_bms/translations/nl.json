@@ -118,6 +118,9 @@
       },
       "system_power": {
         "name": "Vermogen"
+      },
+      "serial_number": {
+        "name": "Serienummer"
       }
     },
     "switch": {

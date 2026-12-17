@@ -15,9 +15,13 @@ Socket B of the USR-WIFI232 module. Distributed through the HA Marketplace
   through `tools/anonymize_capture.py`. `.gitignore` blocks `*.jsonl.gz`/`*.log`.
 - No manufacturer logos or wording that suggests affiliation. Keep the
   disclaimer in README, config flow and manifest name.
-- Pack devices link to the system device with `via_device_id` on HA that
-  supports it (2026.9+; `via_device` is deprecated, removed in 2027.8) and
-  fall back to `via_device` on older HA (`entity._SUPPORTS_VIA_DEVICE_ID`).
+- Packs are **child devices** of the "Uhome BMS" system device on HA 2026.9+
+  (`dr.ChildDeviceInfo`, `entity._SUPPORTS_CHILD_DEVICES`). Same identifiers
+  as the old pack devices, so HA converts them in place (same device id,
+  entities and history kept). Child devices have no serial/model fields: the
+  serial is a diagnostic `serial_number` sensor. Older HA: regular devices
+  with `via_device` (`via_device` is deprecated in 2026.9, removed in 2027.8).
+  Device cleanup must include `dr.async_child_entries_for_config_entry`.
 - No blocking I/O in the event loop (file writes go through the capture
   thread or the executor).
 

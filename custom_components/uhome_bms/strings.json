@@ -118,6 +118,9 @@
       },
       "system_power": {
         "name": "Power"
+      },
+      "serial_number": {
+        "name": "Serial number"
       }
     },
     "switch": {

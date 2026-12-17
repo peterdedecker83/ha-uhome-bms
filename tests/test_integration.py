@@ -25,6 +25,19 @@ from custom_components.uhome_bms.const import (
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "capture_anonymized.bin"
+CHILD_DEVICES = hasattr(dr, "ChildDeviceInfo")
+
+
+def _all_devices(hass: HomeAssistant, entry_id: str) -> list:
+    registry = dr.async_get(hass)
+    devices = list(dr.async_entries_for_config_entry(registry, entry_id))
+    if CHILD_DEVICES:
+        devices += dr.async_child_entries_for_config_entry(registry, entry_id)
+    return devices
+
+
+def _parent_id(device) -> str | None:
+    return getattr(device, "parent_device_id", None) or getattr(device, "via_device_id", None)
 
 
 def _free_port() -> int:
@@ -118,14 +131,15 @@ async def test_stream_to_entities_and_capture(
     assert hass.states.get(entities[f"{entry.entry_id}_{serial_01}_soc"]).state == "56.0"
     location = hass.states.get(entities[f"{entry.entry_id}_system_cell_max_location"])
     assert location.state == "pack #2, cell 10"
-    devreg = dr.async_get(hass)
-    all_devices = dr.async_entries_for_config_entry(devreg, entry.entry_id)
+    all_devices = _all_devices(hass, entry.entry_id)
     system = next(
         d for d in all_devices if (DOMAIN, f"{entry.entry_id}_system") in d.identifiers
     )
     packs = [d for d in all_devices if d.id != system.id]
     assert len(packs) == 4
-    assert all(d.via_device_id == system.id for d in packs)
+    assert all(_parent_id(d) == system.id for d in packs)
+    if CHILD_DEVICES:
+        assert {d.name for d in packs} == {"Pack A0 (master)", "Pack 01", "Pack 02", "Pack 03"}
     connected = hass.states.get(entities[f"{entry.entry_id}_stream_connected"])
     assert connected.state == "on"
 
@@ -223,7 +237,7 @@ async def test_single_odd_frame_creates_no_ghost_pack(hass: HomeAssistant) -> No
     assert hub.stats.unexpected_serials["GHOS***********0XYZ"] == 5
     assert hub.stats.unexpected_serials["1415***********%184"] == 3
 
-    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    devices = _all_devices(hass, entry.entry_id)
     assert len(devices) == 5  # system + 4 packs
     for device in devices:
         assert not await async_remove_config_entry_device(hass, entry, device)
@@ -279,7 +293,7 @@ async def test_stale_devices_are_removed(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert devices.async_get(unlisted) is None
     assert entities.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_OLDPACK000000000001_soc") is None
-    remaining = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    remaining = _all_devices(hass, entry.entry_id)
     assert len(remaining) == 5  # system + 4 live packs
     writer.close()
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -326,5 +340,54 @@ async def test_dashboard_card_uses_real_entity_ids(hass: HomeAssistant) -> None:
         for item in sub["entities"]:
             assert hass.states.get(item["entity"]) is not None, item
     assert "sensor.zolder_uhome_bms_pack_01_cell_10" in result["yaml"]
+    writer.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.skipif(not CHILD_DEVICES, reason="child devices need HA 2026.9+")
+@pytest.mark.usefixtures("socket_enabled")
+async def test_existing_pack_device_becomes_child(hass: HomeAssistant) -> None:
+    """A pack device from an older version is converted in place."""
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PORT: port, CONF_SOURCE_IP: None}, unique_id=f"port_{port}"
+    )
+    entry.add_to_hass(hass)
+    frames = protocol.FrameParser().feed(FIXTURE.read_bytes())
+    serial_01 = next(f.serial for f in frames if f.address == 0x01)
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    system = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_system")},
+        name="Uhome BMS",
+    )
+    old = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{entry.entry_id}_{serial_01}")},
+        name="Uhome BMS pack 01",
+        via_device_id=system.id,
+    )
+    cell = entities.async_get_or_create(
+        "sensor", DOMAIN, f"{entry.entry_id}_{serial_01}_cell_10",
+        config_entry=entry, device_id=old.id, suggested_object_id="zolder_uhome_bms_pack_01_cell_10",
+    )
+    # Simulate the restart after an update: devices from the old run are not live.
+    devices.async_config_entry_unloaded(entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes())
+    await writer.drain()
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        await hass.async_block_till_done()
+        if hass.states.get(cell.entity_id) is not None:
+            break
+    children = dr.async_child_entries_for_config_entry(devices, entry.entry_id)
+    child = next(c for c in children if (DOMAIN, f"{entry.entry_id}_{serial_01}") in c.identifiers)
+    assert child.id == old.id  # same device id: entities and history are kept
+    assert child.parent_device_id == system.id
+    assert entities.async_get(cell.entity_id).device_id == old.id
+    assert hass.states.get(cell.entity_id) is not None
     writer.close()
     assert await hass.config_entries.async_unload(entry.entry_id)
