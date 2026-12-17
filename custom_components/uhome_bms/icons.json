@@ -56,6 +56,9 @@
       },
       "product_version": {
         "default": "mdi:information-outline"
+      },
+      "serial_number": {
+        "default": "mdi:barcode"
       }
     },
     "switch": {
@@ -70,6 +73,9 @@
     },
     "stop_capture": {
       "service": "mdi:stop"
+    },
+    "dashboard_card": {
+      "service": "mdi:view-dashboard"
     }
   }
 }

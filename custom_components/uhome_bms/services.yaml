@@ -19,3 +19,15 @@ stop_capture:
       selector:
         config_entry:
           integration: uhome_bms
+dashboard_card:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: uhome_bms
+    language:
+      selector:
+        select:
+          options:
+            - en
+            - nl

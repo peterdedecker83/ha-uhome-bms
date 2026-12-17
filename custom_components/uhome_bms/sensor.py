@@ -126,6 +126,12 @@ PACK_SENSORS: tuple[PackSensorDescription, ...] = (
         value_fn=lambda p: p.cell_max_index,
     ),
     PackSensorDescription(
+        key="serial_number",
+        translation_key="serial_number",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda p: p.serial,
+    ),
+    PackSensorDescription(
         key="status_raw",
         translation_key="status_raw",
         entity_category=EntityCategory.DIAGNOSTIC,
