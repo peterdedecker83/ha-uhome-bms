@@ -37,6 +37,7 @@ from .const import (
     MAX_CAPTURE_HOURS,
     PACK_ACCEPT_FRAMES,
     PACK_ACCEPT_WINDOW,
+    SERIAL_LIST_CONFIRMATIONS,
     SHARE_CAPTURE_DIR,
     STALE_AFTER_SECONDS,
     signal_new_cells,
@@ -79,6 +80,8 @@ class UhomeBmsHub:
         # Serials listed by the master (0x1032) and frame counts of packs that
         # are not accepted yet, keyed by (address, serial).
         self.known_serials: set[str] = set()
+        self._list_candidate: frozenset[str] | None = None
+        self._list_seen = 0
         self._candidates: dict[tuple[int, str], tuple[int, float]] = {}
         self.stats = HubStats()
         self.active_peers: set[str] = set()
@@ -187,14 +190,7 @@ class UhomeBmsHub:
                         ratio * 100,
                     )
         if frame.msg_type == protocol.TYPE_SERIALS and frame.address == protocol.MASTER_ADDRESS:
-            listed = protocol.decode_serials(frame.plain)
-            if (
-                listed
-                and all(protocol.valid_serial(x) for x in listed)
-                and set(listed) != self.known_serials
-            ):
-                self.known_serials = set(listed)
-                self.async_remove_stale_devices()
+            self._handle_serial_list(protocol.decode_serials(frame.plain))
         if not self._accept_pack(frame):
             return
         known = self.packs.get(frame.address)
@@ -211,6 +207,37 @@ class UhomeBmsHub:
         self._notify()
 
     @callback
+    def _handle_serial_list(self, listed: list[str]) -> None:
+        """Adopt the master's serial list once it is confirmed.
+
+        The BMS occasionally sends a CRC-valid 0x1032 frame whose serials are
+        shifted (e.g. 'LDOPGA12024...'). They still look like serials, so a
+        list is only trusted after SERIAL_LIST_CONFIRMATIONS identical lists
+        in a row.
+        """
+        if (
+            not listed
+            or len(set(listed)) != len(listed)
+            or not all(protocol.valid_serial(x) for x in listed)
+        ):
+            return
+        candidate = frozenset(listed)
+        if candidate == self._list_candidate:
+            self._list_seen += 1
+        else:
+            self._list_candidate = candidate
+            self._list_seen = 1
+        if self._list_seen < SERIAL_LIST_CONFIRMATIONS or candidate == self.known_serials:
+            return
+        if self.known_serials:
+            _LOGGER.info(
+                "Master serial list changed: %s",
+                ", ".join(sorted(protocol.mask_serial(x) for x in candidate)),
+            )
+        self.known_serials = set(candidate)
+        self.async_remove_stale_devices()
+
+    @callback
     def _accept_pack(self, frame: protocol.Frame) -> bool:
         """Only let frames through for packs that are known to be real.
 
@@ -218,7 +245,8 @@ class UhomeBmsHub:
           occasionally sends a CRC-valid frame whose serial field is
           overwritten with other data; those frames are dropped entirely.
         - Once the master has listed the pack serials (0x1032), only those
-          serials are accepted.
+          serials are accepted (the first list provisionally, until a list is
+          confirmed).
         - Before that, a pack is accepted after PACK_ACCEPT_FRAMES frames
           with the same address and serial within PACK_ACCEPT_WINDOW s.
         """
@@ -230,8 +258,11 @@ class UhomeBmsHub:
         current = self.packs.get(frame.address)
         if current is not None and current.serial == frame.serial:
             return True
-        if self.known_serials:
-            if frame.serial in self.known_serials:
+        # Until a list is confirmed, the first list seen is used for accepting
+        # frames (not for removing devices).
+        listed = self.known_serials or self._list_candidate
+        if listed:
+            if frame.serial in listed:
                 return True
             self._ignore(frame, "serial not listed by the master")
             return False
@@ -256,8 +287,10 @@ class UhomeBmsHub:
 
         A pack device is stale when its serial is malformed (ghost from an
         older version) or, once the master listed the serials, not in that
-        list. The system device is never touched. Returns the number removed.
+        list. The system device and packs that are currently sending data are
+        never touched. Returns the number removed.
         """
+        active = {pack.serial for pack in self.packs.values()}
         registry = dr.async_get(self.hass)
         prefix = f"{self.entry_id}_"
         removed = 0
@@ -274,6 +307,8 @@ class UhomeBmsHub:
             if not serials:
                 continue
             serial = serials[0]
+            if serial in active:
+                continue
             stale = not protocol.valid_serial(serial) or (
                 bool(self.known_serials) and serial not in self.known_serials
             )

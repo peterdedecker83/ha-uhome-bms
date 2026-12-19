@@ -27,6 +27,9 @@ STALE_AFTER_SECONDS: Final = 300
 # unless the master already listed its serial. Protects against ghost packs.
 PACK_ACCEPT_FRAMES: Final = 3
 PACK_ACCEPT_WINDOW: Final = 120  # seconds
+# The master's serial list (0x1032) is only trusted after this many identical
+# lists in a row: the BMS sometimes sends a CRC-valid list with shifted serials.
+SERIAL_LIST_CONFIRMATIONS: Final = 3
 
 # Decoder self-check: fraction of matching serial characters considered OK.
 KEY_OK_RATIO: Final = 0.95
