@@ -233,7 +233,7 @@ async def test_single_odd_frame_creates_no_ghost_pack(hass: HomeAssistant) -> No
     assert len(hub.packs) == 4
     assert all(not p.serial.startswith("GHOST") for p in hub.packs.values())
     assert hub.stats.ignored_frames >= 1
-    assert hub.known_serials  # master list seen before the odd frames
+    assert hub._list_candidate  # master list seen before the odd frames
     assert hub.stats.unexpected_serials["GHOS***********0XYZ"] == 5
     assert hub.stats.unexpected_serials["1415***********%184"] == 3
 
@@ -389,5 +389,77 @@ async def test_existing_pack_device_becomes_child(hass: HomeAssistant) -> None:
     assert child.parent_device_id == system.id
     assert entities.async_get(cell.entity_id).device_id == old.id
     assert hass.states.get(cell.entity_id) is not None
+    writer.close()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _serial_list_frame(master_serial: str, serials: list[str]) -> bytes:
+    plain = bytes([len(serials)]) + b"".join(s.encode("ascii") for s in serials)
+    frame = protocol.Frame(
+        command=0x1032,
+        serial=master_serial,
+        address=protocol.MASTER_ADDRESS,
+        sequence=1,
+        seed=0x291E5717,
+        payload=protocol.xor_payload(plain, 0x291E5717),
+    )
+    return b"\x5e" + protocol.escape(protocol.build_body(frame)) + b"\x7e"
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_corrupted_serial_list_removes_no_pack(hass: HomeAssistant) -> None:
+    """A shifted 0x1032 list must not delete a live pack (seen 18-12-2026)."""
+    port = _free_port()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_PORT: port, CONF_SOURCE_IP: None}, unique_id=f"port_{port}"
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(FIXTURE.read_bytes())
+    await writer.drain()
+    hub = entry.runtime_data
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        await hass.async_block_till_done()
+        if hub.stats.frames >= 238:
+            break
+    await hass.async_block_till_done()
+    real = set(hub.known_serials)
+    assert len(real) == 4
+    assert len(_all_devices(hass, entry.entry_id)) == 5
+    master = hub.packs[protocol.MASTER_ADDRESS].serial
+    serial_02 = hub.packs[0x02].serial
+    others = sorted(real - {serial_02})
+
+    async def send(data: bytes) -> None:
+        frames = hub.stats.frames
+        writer.write(data)
+        await writer.drain()
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            await hass.async_block_till_done()
+            if hub.stats.frames > frames:
+                break
+
+    # One CRC-valid list with pack 02's serial shifted: ignored.
+    shifted = (serial_02[7:] + serial_02[:7])[:19]
+    assert protocol.valid_serial(shifted)
+    await send(_serial_list_frame(master, [*others, shifted]))
+    assert hub.known_serials == real
+    assert len(_all_devices(hass, entry.entry_id)) == 5
+
+    # Even a confirmed list never removes a pack that is sending data.
+    for _ in range(3):
+        await send(_serial_list_frame(master, [*others, shifted]))
+    assert hub.known_serials == {*others, shifted}
+    serials = {
+        ident.split("_", 1)[1]
+        for device in _all_devices(hass, entry.entry_id)
+        for domain, ident in device.identifiers
+        if domain == DOMAIN
+    }
+    assert serial_02 in serials
+    assert len(_all_devices(hass, entry.entry_id)) == 5
     writer.close()
     assert await hass.config_entries.async_unload(entry.entry_id)

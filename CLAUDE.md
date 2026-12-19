@@ -96,7 +96,11 @@ in 0.2.0. Since 0.3.0: serials must match `[0-9A-Z]{19}` and, once the master
 listed the serials (0x1032), only listed serials are accepted. Since 0.3.1
 `hub.async_remove_stale_devices()` removes pack devices with a malformed
 serial at setup, and devices whose serial is not in the master list as soon
-as that list arrives (the 0x1032 list is authoritative).
+as that list arrives. Since 0.4.1 the list is only trusted after 3 identical
+lists in a row (`SERIAL_LIST_CONFIRMATIONS`; the first list is used
+provisionally for accepting frames), and a pack that is sending data is never
+removed: on 18-12 one CRC-valid list with pack 02's serial shifted
+(`LDOP...2024`) made 0.4.0 delete the live pack 02 device and its entities.
 
 Payload corruption too (16-12, ~7 per day): CRC-valid summaries with e.g.
 357.5 V / +165 A, 0.8 V / +438 A, or SoC 0/12 for a single frame, and the
